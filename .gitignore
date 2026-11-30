@@ -1,0 +1,9 @@
+# rahasia
+**/config.h
+server/.env
+
+# lokal / tidak perlu di repo
+.claude/
+HANDOFF.md
+*.pdf
+server/deteksi-jatuh
