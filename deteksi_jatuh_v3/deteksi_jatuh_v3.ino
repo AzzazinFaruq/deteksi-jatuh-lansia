@@ -40,6 +40,14 @@
 #include <HTTPClient.h>
 #include "config.h"   // WIFI_SSID, WIFI_PASS, SERVER_URL, API_KEY, DEVICE_ID
 
+// Harus di atas semua fungsi: Arduino otomatis membuat prototype fungsi
+// di atas fungsi pertama, jadi tipe ini harus sudah dikenal sebelumnya.
+struct Laporan {
+  char  status[12];   // "alarm" / "dibatalkan" / "darurat"
+  char  kode[9];
+  float g, dps, tilt;
+};
+
 // ======================= PIN =======================
 const int SDA_PIN    = 21;
 const int SCL_PIN    = 22;
@@ -175,12 +183,7 @@ bool readMPU(float &ax, float &ay, float &az, float &gx, float &gy, float &gz) {
 const unsigned long HEARTBEAT_MS = 30000;
 const int KIRIM_ULANG_MAKS = 10;        // ~30 dtk mencoba kalau server/WiFi bermasalah
 
-struct Laporan {
-  char  status[12];   // "alarm" / "dibatalkan" / "darurat"
-  char  kode[9];
-  float g, dps, tilt;
-};
-QueueHandle_t antrianLaporan;
+QueueHandle_t antrianLaporan;   // struct Laporan didefinisikan di atas (dekat #include)
 
 // Kirim JSON ke server, hasilnya kode HTTP (negatif = gagal tersambung)
 int postJson(const char *path, const String &body) {
