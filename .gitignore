@@ -7,3 +7,6 @@ server/.env
 HANDOFF.md
 *.pdf
 server/deteksi-jatuh
+
+# hasil compile Arduino (memuat password WiFi)
+deteksi_jatuh_v3/build/

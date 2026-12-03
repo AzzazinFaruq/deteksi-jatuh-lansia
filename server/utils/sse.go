@@ -16,7 +16,7 @@ type Hub struct {
 var SSE = &Hub{clients: map[chan Event]struct{}{}}
 
 func (h *Hub) Subscribe() chan Event {
-	ch := make(chan Event, 16)
+	ch := make(chan Event, 64)
 	h.mu.Lock()
 	h.clients[ch] = struct{}{}
 	h.mu.Unlock()
@@ -34,6 +34,10 @@ func (h *Hub) Publish(name string, data any) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for ch := range h.clients {
+		// Sisakan tempat di antrian untuk kejadian jatuh: telemetri mengalah duluan
+		if name == "telemetri" && len(ch) > cap(ch)/2 {
+			continue
+		}
 		select {
 		case ch <- Event{Name: name, Data: data}:
 		default:

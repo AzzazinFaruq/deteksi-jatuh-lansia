@@ -11,7 +11,7 @@ import (
 )
 
 // GET /api/stream
-// Event: "kejadian" (data Kejadian), "perangkat" (data Perangkat), "ping" (jaga koneksi)
+// Event: "kejadian" (data Kejadian), "perangkat" (data Perangkat), "telemetri" (data Telemetri), "ping" (jaga koneksi)
 func Stream(c *gin.Context) {
 	ch := utils.SSE.Subscribe()
 	defer utils.SSE.Unsubscribe(ch)
@@ -32,6 +32,9 @@ func Stream(c *gin.Context) {
 			c.SSEvent(e.Name, e.Data)
 			return true
 		case <-ping.C:
+			if !utils.SesiSah(c.Request) { // sesi habis selagi halaman terbuka
+				return false
+			}
 			c.SSEvent("ping", time.Now().Unix())
 			return true
 		case <-c.Request.Context().Done():

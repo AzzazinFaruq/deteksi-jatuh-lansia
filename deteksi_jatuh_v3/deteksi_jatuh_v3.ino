@@ -40,6 +40,15 @@
 #include <HTTPClient.h>
 #include "config.h"   // WIFI_SSID, WIFI_PASS, SERVER_URL, API_KEY, DEVICE_ID
 
+// Opsional, boleh ditimpa di config.h. Kalau flash lewat GitHub Actions
+// (config.h dibuat dari Secrets), ubah nilainya di sini.
+#ifndef TELEMETRI_MS
+#define TELEMETRI_MS 1000   // jeda kirim data sensor ke dashboard; 0 = mati (hemat baterai)
+#endif
+#ifndef BATERAI_PIN
+#define BATERAI_PIN -1      // isi 34 kalau R1/R2 (100k + 100k) SUDAH terpasang di GPIO34
+#endif
+
 // Harus di atas semua fungsi: Arduino otomatis membuat prototype fungsi
 // di atas fungsi pertama, jadi tipe ini harus sudah dikenal sebelumnya.
 struct Laporan {
@@ -47,6 +56,14 @@ struct Laporan {
   char  kode[9];
   float g, dps, tilt;
 };
+
+// Data sensor terakhir, dibagi dari loop() (core 1) ke netTask (core 0)
+struct Sensor {
+  float ax, ay, az, gyro, tilt;   // tilt -1 = belum kalibrasi postur
+  bool  ada;
+};
+Sensor sensorTerakhir = {0, 0, 0, 0, -1, false};
+portMUX_TYPE kunciSensor = portMUX_INITIALIZER_UNLOCKED;
 
 // ======================= PIN =======================
 const int SDA_PIN    = 21;
@@ -186,10 +203,11 @@ const int KIRIM_ULANG_MAKS = 10;        // ~30 dtk mencoba kalau server/WiFi ber
 QueueHandle_t antrianLaporan;   // struct Laporan didefinisikan di atas (dekat #include)
 
 // Kirim JSON ke server, hasilnya kode HTTP (negatif = gagal tersambung)
-int postJson(const char *path, const String &body) {
+int postJson(const char *path, const String &body, int batasMs) {
   if (WiFi.status() != WL_CONNECTED) return -1;
   HTTPClient http;
-  http.setTimeout(5000);
+  http.setConnectTimeout(batasMs);
+  http.setTimeout(batasMs);
   if (!http.begin(String(SERVER_URL) + path)) return -1;
   http.addHeader("Content-Type", "application/json");
   http.addHeader("X-API-Key", API_KEY);
@@ -198,9 +216,39 @@ int postJson(const char *path, const String &body) {
   return code;
 }
 
+// Perkiraan isi baterai (%) dari tegangan LiPo. Hanya kira-kira.
+int persenBaterai() {
+  long mv = 0;
+  for (int i = 0; i < 16; i++) mv += analogReadMilliVolts(BATERAI_PIN);
+  float v = mv / 16.0 * 2.0 / 1000.0;   // x2 karena dibagi dua oleh R1 & R2
+  const float V[] = {3.30, 3.60, 3.70, 3.80, 3.95, 4.15};
+  const float P[] = {0, 10, 25, 50, 75, 100};
+  if (v <= V[0]) return 0;
+  for (int i = 1; i < 6; i++)
+    if (v < V[i]) return (int)(P[i-1] + (v - V[i-1]) / (V[i] - V[i-1]) * (P[i] - P[i-1]));
+  return 100;
+}
+
 bool kirimHeartbeat() {
-  String body = String("{\"perangkat\":\"") + DEVICE_ID + "\",\"rssi\":" + WiFi.RSSI() + "}";
-  return postJson("/api/heartbeat", body) == 200;
+  String body = String("{\"perangkat\":\"") + DEVICE_ID + "\",\"rssi\":" + WiFi.RSSI();
+  if (BATERAI_PIN >= 0) body += String(",\"baterai\":") + persenBaterai();
+  body += "}";
+  return postJson("/api/heartbeat", body, 5000) == 200;
+}
+
+bool kirimTelemetri() {
+  portENTER_CRITICAL(&kunciSensor);
+  Sensor s = sensorTerakhir;
+  sensorTerakhir.ada = false;       // jangan kirim data lama berulang kalau sensor macet
+  portEXIT_CRITICAL(&kunciSensor);
+  if (!s.ada) return true;
+  char tilt[12] = "null";
+  if (s.tilt >= 0) snprintf(tilt, sizeof(tilt), "%.1f", s.tilt);
+  char body[200];
+  snprintf(body, sizeof(body),
+           "{\"perangkat\":\"%s\",\"ax\":%.3f,\"ay\":%.3f,\"az\":%.3f,\"gyro\":%.1f,\"tilt\":%s}",
+           DEVICE_ID, s.ax, s.ay, s.az, s.gyro, tilt);
+  return postJson("/api/telemetri", body, 1500) == 200;   // batas pendek: laporan jatuh jangan lama menunggu
 }
 
 bool kirimLaporan(const Laporan &l) {
@@ -209,7 +257,7 @@ bool kirimLaporan(const Laporan &l) {
            "{\"kode\":\"%s\",\"perangkat\":\"%s\",\"status\":\"%s\","
            "\"puncak_g\":%.2f,\"puncak_dps\":%.1f,\"tilt\":%.1f,\"rssi\":%d}",
            l.kode, DEVICE_ID, l.status, l.g, l.dps, l.tilt, (int)WiFi.RSSI());
-  int code = postJson("/api/kejadian", body);
+  int code = postJson("/api/kejadian", body, 5000);
   Serial.printf("[NET] kirim %s (%s) -> HTTP %d\n", l.status, l.kode, code);
   return code == 200;
 }
@@ -222,6 +270,7 @@ void netTask(void *) {
   bool sudahTersambung = false;
   unsigned long lastHb = 0;
   bool hbPertama = true;
+  unsigned long lastTel = 0, jedaTel = TELEMETRI_MS;
   Laporan l;
 
   for (;;) {
@@ -233,7 +282,7 @@ void netTask(void *) {
     }
 
     // Laporan kejadian lebih penting -> diproses dulu
-    if (xQueueReceive(antrianLaporan, &l, pdMS_TO_TICKS(1000)) == pdTRUE) {
+    if (xQueueReceive(antrianLaporan, &l, pdMS_TO_TICKS(100)) == pdTRUE) {
       for (int i = 0; i < KIRIM_ULANG_MAKS && !kirimLaporan(l); i++) {
         vTaskDelay(pdMS_TO_TICKS(3000));
       }
@@ -242,6 +291,12 @@ void netTask(void *) {
     if (tersambung && (hbPertama || millis() - lastHb >= HEARTBEAT_MS)) {
       if (kirimHeartbeat()) hbPertama = false;
       lastHb = millis();   // kalau gagal, dicoba lagi di jadwal berikutnya
+    }
+
+    if (TELEMETRI_MS > 0 && tersambung && millis() - lastTel >= jedaTel
+        && uxQueueMessagesWaiting(antrianLaporan) == 0) {
+      lastTel = millis();
+      jedaTel = kirimTelemetri() ? TELEMETRI_MS : 10000;   // server bermasalah -> jarangkan
     }
   }
 }
@@ -517,6 +572,10 @@ void loop() {
 
   unsigned long now = millis();
   if (gMag > SPIN_DPS) lastSpinMs = now;
+
+  portENTER_CRITICAL(&kunciSensor);
+  sensorTerakhir = {ax, ay, az, gMag, postureReady ? tilt : -1.0f, true};
+  portEXIT_CRITICAL(&kunciSensor);
 
   // Untuk Serial Plotter - dihentikan sementara saat sedang proses deteksi/alarm
   // supaya log angka benturan jatuh tidak tenggelam oleh aliran data biasa.

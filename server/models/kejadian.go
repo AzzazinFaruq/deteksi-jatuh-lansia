@@ -25,6 +25,7 @@ type Kejadian struct {
 	Tilt           float64    `json:"tilt" gorm:"type:decimal(5,1)"`
 	Waktu          time.Time  `json:"waktu" gorm:"not null;index"`
 	DiperbaruiPada time.Time  `json:"diperbarui_pada" gorm:"not null"`
+	DaruratPada    *time.Time `json:"darurat_pada"`
 	DitanganiPada  *time.Time `json:"ditangani_pada"`
 }
 

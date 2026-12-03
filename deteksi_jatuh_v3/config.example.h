@@ -15,3 +15,7 @@
 
 // Nama unik alat ini (huruf, angka, - atau _, maks 30 karakter)
 #define DEVICE_ID   "ALAT-01"
+
+// Opsional (hapus // untuk mengubah)
+// #define TELEMETRI_MS 5000   // jeda kirim data sensor (ms); 0 = mati, lebih hemat baterai
+// #define BATERAI_PIN  34     // HANYA kalau R1/R2 100k sudah terpasang di GPIO34

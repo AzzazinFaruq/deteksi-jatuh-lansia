@@ -3,3 +3,5 @@
 *.md
 compose.yaml
 Dockerfile
+frontend/node_modules
+frontend/dist

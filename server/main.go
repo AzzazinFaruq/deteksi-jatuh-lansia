@@ -3,6 +3,7 @@ package main
 import (
 	"embed"
 	"io/fs"
+	"log"
 	"net/http"
 	"os"
 	"time"
@@ -10,12 +11,16 @@ import (
 	"project-iot/server/controllers"
 	middleware "project-iot/server/middlewares"
 	"project-iot/server/models"
+	"project-iot/server/utils"
 
 	"github.com/gin-gonic/gin"
 	_ "time/tzdata" // zona waktu Asia/Jakarta tetap ada walau OS tidak punya tzdata (mis. Windows, image scratch)
 )
 
-//go:embed web
+// Hasil build React (cd frontend && npm run build). "all:" supaya .keep ikut,
+// jadi go build tetap jalan walau frontend belum di-build.
+//
+//go:embed all:frontend/dist
 var webFiles embed.FS
 
 func main() {
@@ -36,8 +41,13 @@ func main() {
 
 	//Run Database Setup (juga load .env)
 	models.ConnectDatabase()
+	if err := utils.SiapkanSesi(); err != nil {
+		log.Fatal(err)
+	}
 
 	router := gin.Default()
+	router.SetTrustedProxies(nil)
+	router.Use(middleware.SecurityHeaders())
 
 	router.GET("/healthz", func(c *gin.Context) {
 		sqlDB, err := models.DB.DB()
@@ -54,16 +64,23 @@ func main() {
 	alat := api.Group("", middleware.ApiKeyMiddleware())
 	alat.POST("/heartbeat", controllers.Heartbeat)
 	alat.POST("/kejadian", controllers.LaporKejadian)
+	alat.POST("/telemetri", controllers.TerimaTelemetri)
 
-	// Dari dashboard
-	api.GET("/perangkat", controllers.IndexPerangkat)
-	api.PATCH("/perangkat/:kode", controllers.UbahNamaPerangkat)
-	api.GET("/kejadian", controllers.IndexKejadian)
-	api.PATCH("/kejadian/:id/tangani", controllers.TanganiKejadian)
-	api.GET("/stream", controllers.Stream)
+	api.POST("/login", controllers.Login)
+	api.POST("/logout", controllers.Logout)
 
-	// Dashboard (HTML/JS/CSS di folder web/, ikut masuk ke binary)
-	web, _ := fs.Sub(webFiles, "web")
+	// Dari dashboard (wajib login)
+	dash := api.Group("", middleware.LoginMiddleware())
+	dash.GET("/sesi", controllers.Sesi)
+	dash.GET("/telemetri", controllers.IndexTelemetri)
+	dash.GET("/perangkat", controllers.IndexPerangkat)
+	dash.PATCH("/perangkat/:kode", controllers.UbahPerangkat)
+	dash.GET("/kejadian", controllers.IndexKejadian)
+	dash.PATCH("/kejadian/:id/tangani", controllers.TanganiKejadian)
+	dash.GET("/stream", controllers.Stream)
+
+	// Dashboard React (ikut masuk ke binary)
+	web, _ := fs.Sub(webFiles, "frontend/dist")
 	router.NoRoute(gin.WrapH(http.FileServer(http.FS(web))))
 
 	router.Run(":" + port)

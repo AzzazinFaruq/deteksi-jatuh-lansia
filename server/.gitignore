@@ -1,3 +1,6 @@
 .env
 /server
 *.exe
+frontend/node_modules/
+frontend/dist/*
+!frontend/dist/.keep

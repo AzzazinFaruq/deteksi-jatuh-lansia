@@ -39,7 +39,7 @@ func LaporKejadian(c *gin.Context) {
 		return
 	}
 
-	if _, err := tandaiAktif(req.Perangkat, req.Rssi); err != nil {
+	if _, err := tandaiAktif(models.Perangkat{Kode: req.Perangkat, Rssi: req.Rssi}); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"ok": false, "error": "Server error"})
 		return
 	}
@@ -60,6 +60,9 @@ func LaporKejadian(c *gin.Context) {
 			Waktu:          now,
 			DiperbaruiPada: now,
 		}
+		if req.Status == models.StatusDarurat {
+			data.DaruratPada = &now
+		}
 		if err := models.DB.Create(&data).Error; err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"ok": false, "error": "Server error"})
 			return
@@ -78,9 +81,12 @@ func LaporKejadian(c *gin.Context) {
 		if data.Status != models.StatusDitangani && data.Status != req.Status {
 			data.Status = req.Status
 			data.DiperbaruiPada = now
-			if err := models.DB.Model(&data).Updates(map[string]any{
-				"status": data.Status, "diperbarui_pada": now,
-			}).Error; err != nil {
+			ubah := map[string]any{"status": data.Status, "diperbarui_pada": now}
+			if req.Status == models.StatusDarurat {
+				data.DaruratPada = &now
+				ubah["darurat_pada"] = now
+			}
+			if err := models.DB.Model(&data).Updates(ubah).Error; err != nil {
 				c.JSON(http.StatusInternalServerError, gin.H{"ok": false, "error": "Server error"})
 				return
 			}

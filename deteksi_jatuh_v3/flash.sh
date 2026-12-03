@@ -4,6 +4,7 @@
 #   ./flash.sh                 # compile baru + flash ke /dev/ttyUSB0
 #   ./flash.sh /dev/ttyUSB1    # port lain
 #   NO_BUILD=1 ./flash.sh      # pakai hasil compile terakhir saja
+#   BAUD=460800 ./flash.sh     # flash lebih cepat (kalau kabel/USB stabil)
 #
 # Butuh: gh (sudah login), esptool (sudo pacman -S esptool)
 # Kalibrasi yang tersimpan di ESP32 (NVS) TIDAK terhapus.
@@ -31,7 +32,7 @@ echo ">> Mengunduh firmware..."
 gh run download "$RUN_ID" --name firmware-v3 --dir "$DIR"
 
 echo ">> Flash ke $PORT (tutup picocom/Serial Monitor dulu)..."
-esptool --chip esp32 --port "$PORT" --baud 460800 write-flash \
+esptool --chip esp32 --port "$PORT" --baud "${BAUD:-115200}" write-flash \
   --flash-mode dio --flash-freq 80m --flash-size detect \
   0x1000  "$DIR/bootloader.bin" \
   0x8000  "$DIR/partitions.bin" \

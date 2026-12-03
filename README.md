@@ -5,7 +5,7 @@ Alat deteksi jatuh (ESP32 + MPU6050, dipasang di sabuk) dengan dashboard web unt
 ```
 ESP32 ──HTTP──▶ server Go (Gin + GORM) ──▶ MariaDB
                      │
-                     └──SSE──▶ dashboard (HTML/JS)
+                     └──SSE──▶ dashboard (React, ter-embed di binary Go)
 ```
 
 | Folder | Isi |
@@ -20,7 +20,7 @@ ESP32 ──HTTP──▶ server Go (Gin + GORM) ──▶ MariaDB
 ```bash
 git clone https://github.com/AzzazinFaruq/deteksi-jatuh-lansia.git
 cd deteksi-jatuh-lansia/server
-cp .env.example .env && chmod 600 .env     # isi API_KEY, DB_USER, DB_PASSWORD
+cp .env.example .env && chmod 600 .env     # isi API_KEY, ADMIN_*, SESSION_SECRET, DB_*
 sudo mkdir -p /data/appdata/deteksi-jatuh/mysql
 docker compose up -d --build
 ```
@@ -33,13 +33,24 @@ Update:
 git pull && docker compose up -d --build
 ```
 
+### Cloudflare Tunnel
+
+1. Zero Trust → Networks → Tunnels: buat tunnel, salin token ke `TUNNEL_TOKEN` di `.env`.
+2. Public hostname → service `http://deteksi-jatuh:8000`.
+3. `docker compose --profile tunnel up -d --build`
+
+Sudah punya `cloudflared` di host? Lewati profil itu dan arahkan ke `http://localhost:8094`.
+ESP32 tetap memakai alamat LAN (`http://IP-HOMESERVER:8094`), tidak lewat tunnel.
+
 ## Menjalankan lokal (tanpa Docker)
 
 ```bash
 cd server
 cp .env.example .env                       # DB_HOST=127.0.0.1
 mariadb -uroot -e "CREATE DATABASE db_deteksi_jatuh"
+(cd frontend && npm ci && npm run build)
 go run .                                   # http://localhost:8000
+# Ubah tampilan: cd frontend && npm run dev  (API diteruskan ke :8000)
 ```
 
 ## ESP32 (v3)
@@ -52,12 +63,16 @@ go run .                                   # http://localhost:8000
 
 | Method | Path | Dari | Keterangan |
 |---|---|---|---|
-| POST | `/api/heartbeat` | ESP32 | Header `X-API-Key`. `{"perangkat","rssi"}` |
+| POST | `/api/heartbeat` | ESP32 | Header `X-API-Key`. `{"perangkat","rssi","baterai"?}` |
+| POST | `/api/telemetri` | ESP32 | Header `X-API-Key`. `{"perangkat","ax","ay","az","gyro","tilt"}`, hanya di memori |
+| POST | `/api/login`, `/api/logout` | Dashboard | Cookie sesi HttpOnly |
+| GET | `/api/sesi` | Dashboard | Cek login |
+| GET | `/api/telemetri` | Dashboard | `?perangkat=`, 300 data terakhir |
 | POST | `/api/kejadian` | ESP32 | Header `X-API-Key`. `{"kode","perangkat","status":"alarm\|dibatalkan\|darurat","puncak_g","puncak_dps","tilt"}` |
 | GET | `/api/perangkat` | Dashboard | Daftar alat + online/offline |
-| PATCH | `/api/perangkat/:kode` | Dashboard | `{"nama"}` |
+| PATCH | `/api/perangkat/:kode` | Dashboard | `{"nama","kontak_nama","kontak_telepon"}` |
 | GET | `/api/kejadian` | Dashboard | Riwayat (`?perangkat=`, `?limit=`) |
 | PATCH | `/api/kejadian/:id/tangani` | Dashboard | Tandai sudah ditangani |
 | GET | `/api/stream` | Dashboard | Server-Sent Events real-time |
 
-> Dashboard belum memakai login: buka hanya lewat LAN/Tailscale, jangan dipublikasikan ke internet.
+> Semua endpoint dashboard wajib login (satu akun dari `.env`, 5 percobaan per 15 menit per IP).

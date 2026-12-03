@@ -10,7 +10,10 @@ type Perangkat struct {
 	Kode          string    `json:"kode" gorm:"type:varchar(30);primaryKey"`
 	Nama          string    `json:"nama" gorm:"type:varchar(100)"` // nama lansia, diisi manual (opsional)
 	TerakhirAktif time.Time `json:"terakhir_aktif" gorm:"not null"`
-	Rssi          int       `json:"rssi"` // kekuatan sinyal WiFi (dBm)
+	Rssi          int       `json:"rssi"`    // kekuatan sinyal WiFi (dBm)
+	Baterai       *int      `json:"baterai"` // persen; null = alat belum punya pembaca baterai
+	KontakNama    string    `json:"kontak_nama" gorm:"type:varchar(100)"`
+	KontakTelepon string    `json:"kontak_telepon" gorm:"type:varchar(20)"`
 	Online        bool      `json:"online" gorm:"-"`
 }
 

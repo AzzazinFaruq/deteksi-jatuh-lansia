@@ -14,12 +14,15 @@ import (
 )
 
 var namaPerangkat = regexp.MustCompile(`^[A-Za-z0-9_-]{1,30}$`)
+var nomorTelepon = regexp.MustCompile(`^(\+?[0-9][0-9 -]{2,18})?$`) // boleh kosong
 
 // Catat bahwa perangkat masih hidup (dipakai heartbeat & laporan kejadian)
-func tandaiAktif(kode string, rssi int) (models.Perangkat, error) {
-	p := models.Perangkat{Kode: kode, TerakhirAktif: time.Now(), Rssi: rssi}
-	kolom := []string{"terakhir_aktif"}
-	if rssi != 0 { // 0 = tidak dikirim, jangan timpa nilai lama
+// kolomLain = kolom tambahan yang ikut ditimpa kalau perangkat sudah ada
+func tandaiAktif(p models.Perangkat, kolomLain ...string) (models.Perangkat, error) {
+	kode := p.Kode
+	p.TerakhirAktif = time.Now()
+	kolom := append([]string{"terakhir_aktif"}, kolomLain...)
+	if p.Rssi != 0 { // 0 = tidak dikirim, jangan timpa nilai lama
 		kolom = append(kolom, "rssi")
 	}
 	err := models.DB.Clauses(clause.OnConflict{
@@ -28,25 +31,27 @@ func tandaiAktif(kode string, rssi int) (models.Perangkat, error) {
 	if err != nil {
 		return p, err
 	}
-	// Ambil ulang supaya kolom Nama ikut terisi
+	// Ambil ulang supaya kolom Nama dll. ikut terisi
+	p = models.Perangkat{}
 	models.DB.First(&p, "kode = ?", kode)
 	p.HitungOnline()
 	utils.SSE.Publish("perangkat", p)
 	return p, nil
 }
 
-// POST /api/heartbeat  (ESP32, tiap 30 dtk)  body: {"perangkat":"ALAT-01","rssi":-60}
+// POST /api/heartbeat  (ESP32, tiap 30 dtk)  body: {"perangkat":"ALAT-01","rssi":-60,"baterai":85}  (baterai opsional)
 func Heartbeat(c *gin.Context) {
 	var req struct {
 		Perangkat string `json:"perangkat" binding:"required"`
 		Rssi      int    `json:"rssi"`
+		Baterai   *int   `json:"baterai" binding:"omitempty,gte=0,lte=100"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil || !namaPerangkat.MatchString(req.Perangkat) {
 		c.JSON(http.StatusUnprocessableEntity, gin.H{"ok": false, "error": "Invalid values"})
 		return
 	}
 
-	if _, err := tandaiAktif(req.Perangkat, req.Rssi); err != nil {
+	if _, err := tandaiAktif(models.Perangkat{Kode: req.Perangkat, Rssi: req.Rssi, Baterai: req.Baterai}, "baterai"); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"ok": false, "error": "Server error"})
 		return
 	}
@@ -66,17 +71,37 @@ func IndexPerangkat(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"ok": true, "data": data, "batas_offline_detik": int(models.BatasOffline.Seconds())})
 }
 
-// PATCH /api/perangkat/:kode  body: {"nama":"Mbah Siti"}  (dashboard)
-func UbahNamaPerangkat(c *gin.Context) {
+// PATCH /api/perangkat/:kode  (dashboard)
+// body: {"nama":"Mbah Siti","kontak_nama":"Budi","kontak_telepon":"0812..."}, yang tidak dikirim tidak diubah
+func UbahPerangkat(c *gin.Context) {
 	var req struct {
-		Nama string `json:"nama" binding:"max=100"`
+		Nama          *string `json:"nama" binding:"omitempty,max=100"`
+		KontakNama    *string `json:"kontak_nama" binding:"omitempty,max=100"`
+		KontakTelepon *string `json:"kontak_telepon"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusUnprocessableEntity, gin.H{"ok": false, "message": "Nama maksimal 100 karakter"})
 		return
 	}
+	if req.KontakTelepon != nil && !nomorTelepon.MatchString(*req.KontakTelepon) {
+		c.JSON(http.StatusUnprocessableEntity, gin.H{"ok": false, "message": "Nomor telepon tidak valid"})
+		return
+	}
 
-	res := models.DB.Model(&models.Perangkat{}).Where("kode = ?", c.Param("kode")).Update("nama", req.Nama)
+	ubah := map[string]any{}
+	for kolom, nilai := range map[string]*string{
+		"nama": req.Nama, "kontak_nama": req.KontakNama, "kontak_telepon": req.KontakTelepon,
+	} {
+		if nilai != nil {
+			ubah[kolom] = *nilai
+		}
+	}
+	if len(ubah) == 0 {
+		c.JSON(http.StatusUnprocessableEntity, gin.H{"ok": false, "message": "Tidak ada yang diubah"})
+		return
+	}
+
+	res := models.DB.Model(&models.Perangkat{}).Where("kode = ?", c.Param("kode")).Updates(ubah)
 	if res.Error != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"ok": false, "message": "Gagal menyimpan"})
 		return
