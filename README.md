@@ -57,7 +57,7 @@ go run .                                   # http://localhost:8000
 
 1. Salin `deteksi_jatuh_v3/config.example.h` menjadi `config.h`.
 2. Isi WiFi (2.4 GHz), `SERVER_URL` (mis. `http://IP-HOMESERVER:8094`), `API_KEY` (sama dengan `.env`), `DEVICE_ID`.
-3. Upload lewat Arduino IDE, cek Serial Monitor (115200): harus muncul `[NET] WiFi tersambung`.
+3. Upload lewat Arduino IDE atau `deteksi_jatuh_v3/flash.sh` (compile di laptop), cek Serial Monitor (115200): harus muncul `[NET] WiFi tersambung`.
 
 ## API
 

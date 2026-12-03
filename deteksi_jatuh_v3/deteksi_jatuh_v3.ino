@@ -40,8 +40,7 @@
 #include <HTTPClient.h>
 #include "config.h"   // WIFI_SSID, WIFI_PASS, SERVER_URL, API_KEY, DEVICE_ID
 
-// Opsional, boleh ditimpa di config.h. Kalau flash lewat GitHub Actions
-// (config.h dibuat dari Secrets), ubah nilainya di sini.
+// Opsional, boleh ditimpa di config.h
 #ifndef TELEMETRI_MS
 #define TELEMETRI_MS 1000   // jeda kirim data sensor ke dashboard; 0 = mati (hemat baterai)
 #endif

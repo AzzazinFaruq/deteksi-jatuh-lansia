@@ -1,8 +1,7 @@
-# Compile deteksi_jatuh_v3 di GitHub (internet cepat), hasilnya diunduh lalu
-# di-flash dari laptop pakai esptool (lihat deteksi_jatuh_v3/flash.sh).
-#
-# Isi config.h diambil dari GitHub Secrets (tidak pernah masuk repo):
-#   WIFI_SSID, WIFI_PASS, SERVER_URL, API_KEY, DEVICE_ID
+# Hanya mengetes apakah deteksi_jatuh_v3 bisa di-compile, memakai config contoh.
+# SENGAJA tanpa secrets dan tanpa upload firmware: file .bin memuat password WiFi
+# & API key, dan artifact repo publik bisa diunduh orang lain.
+# Untuk flash ke ESP32, compile di laptop: deteksi_jatuh_v3/flash.sh
 name: firmware-v3
 
 on:
@@ -38,42 +37,8 @@ jobs:
           arduino-cli core update-index
           arduino-cli core install "$CORE"
 
-      - name: Buat config.h dari secrets
-        env:
-          WIFI_SSID: ${{ secrets.WIFI_SSID }}
-          WIFI_PASS: ${{ secrets.WIFI_PASS }}
-          SERVER_URL: ${{ secrets.SERVER_URL }}
-          API_KEY: ${{ secrets.API_KEY }}
-          DEVICE_ID: ${{ secrets.DEVICE_ID }}
-        run: |
-          python3 - <<'EOF'
-          import json, os, sys
-          names = ["WIFI_SSID", "WIFI_PASS", "SERVER_URL", "API_KEY", "DEVICE_ID"]
-          missing = [n for n in names if not os.environ.get(n)]
-          if missing:
-              sys.exit("Secret belum diisi: " + ", ".join(missing))
-          # json.dumps -> string C yang aman untuk spasi, tanda kutip, backslash
-          with open("deteksi_jatuh_v3/config.h", "w") as f:
-              f.write("#pragma once\n")
-              for n in names:
-                  f.write(f"#define {n} {json.dumps(os.environ[n], ensure_ascii=False)}\n")
-          print("config.h dibuat (isi tidak ditampilkan)")
-          EOF
+      - name: Pakai config contoh
+        run: cp deteksi_jatuh_v3/config.example.h deteksi_jatuh_v3/config.h
 
       - name: Compile
-        run: arduino-cli compile --fqbn "$FQBN" --output-dir build deteksi_jatuh_v3
-
-      - name: Siapkan file flash
-        run: |
-          mkdir firmware
-          cp build/deteksi_jatuh_v3.ino.bootloader.bin firmware/bootloader.bin
-          cp build/deteksi_jatuh_v3.ino.partitions.bin firmware/partitions.bin
-          cp build/deteksi_jatuh_v3.ino.bin            firmware/app.bin
-          cp ~/.arduino15/packages/esp32/hardware/esp32/2.0.17/tools/partitions/boot_app0.bin firmware/boot_app0.bin
-          ls -l firmware
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: firmware-v3
-          path: firmware/
-          retention-days: 7
+        run: arduino-cli compile --fqbn "$FQBN" deteksi_jatuh_v3

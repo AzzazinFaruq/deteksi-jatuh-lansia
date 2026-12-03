@@ -1,42 +1,40 @@
 #!/usr/bin/env bash
-# Compile v3 di GitHub Actions, unduh hasilnya, lalu flash ke ESP32.
+# Compile v3 di laptop (memakai config.h), lalu flash ke ESP32.
 #
 #   ./flash.sh                 # compile baru + flash ke /dev/ttyUSB0
 #   ./flash.sh /dev/ttyUSB1    # port lain
 #   NO_BUILD=1 ./flash.sh      # pakai hasil compile terakhir saja
 #   BAUD=460800 ./flash.sh     # flash lebih cepat (kalau kabel/USB stabil)
 #
-# Butuh: gh (sudah login), esptool (sudo pacman -S esptool)
+#   ONLY_BUILD=1 ./flash.sh    # compile saja, tidak flash
+#
+# Butuh: arduino-cli + core esp32:esp32, esptool (sudo pacman -S esptool)
+# Folder build/ memuat password WiFi: jangan dibagikan (sudah di .gitignore).
 # Kalibrasi yang tersimpan di ESP32 (NVS) TIDAK terhapus.
 set -euo pipefail
 
 PORT="${1:-/dev/ttyUSB0}"
-WORKFLOW="firmware-v3.yml"
-DIR="$(mktemp -d)"
-trap 'rm -rf "$DIR"' EXIT
+FQBN="esp32:esp32:esp32"
 cd "$(dirname "$0")"
+DIR="build/esp32.esp32.esp32"
+APP="$DIR/deteksi_jatuh_v3.ino"
 
-command -v esptool >/dev/null || { echo "esptool belum ada: sudo pacman -S esptool"; exit 1; }
+[[ -f config.h ]] || { echo "config.h belum ada: salin dari config.example.h lalu isi"; exit 1; }
 
 if [[ -z "${NO_BUILD:-}" ]]; then
-  echo ">> Memulai compile di GitHub..."
-  gh workflow run "$WORKFLOW" --ref main
-  sleep 5
+  echo ">> Compile..."
+  arduino-cli compile --fqbn "$FQBN" --export-binaries .
 fi
+[[ -z "${ONLY_BUILD:-}" ]] || exit 0
 
-RUN_ID="$(gh run list --workflow "$WORKFLOW" --limit 1 --json databaseId --jq '.[0].databaseId')"
-echo ">> Menunggu run $RUN_ID selesai..."
-gh run watch "$RUN_ID" --exit-status
-
-echo ">> Mengunduh firmware..."
-gh run download "$RUN_ID" --name firmware-v3 --dir "$DIR"
+command -v esptool >/dev/null || { echo "esptool belum ada: sudo pacman -S esptool"; exit 1; }
 
 echo ">> Flash ke $PORT (tutup picocom/Serial Monitor dulu)..."
 esptool --chip esp32 --port "$PORT" --baud "${BAUD:-115200}" write-flash \
   --flash-mode dio --flash-freq 80m --flash-size detect \
-  0x1000  "$DIR/bootloader.bin" \
-  0x8000  "$DIR/partitions.bin" \
+  0x1000  "$APP.bootloader.bin" \
+  0x8000  "$APP.partitions.bin" \
   0xe000  "$DIR/boot_app0.bin" \
-  0x10000 "$DIR/app.bin"
+  0x10000 "$APP.bin"
 
 echo ">> Selesai. Lihat log: picocom -b 115200 $PORT"
