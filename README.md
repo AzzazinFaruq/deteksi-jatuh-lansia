@@ -10,10 +10,8 @@ ESP32 ──HTTP──▶ server Go (Gin + GORM) ──▶ MariaDB
 
 | Folder | Isi |
 |---|---|
-| `deteksi_jatuh_v2/` | Prototipe deteksi jatuh (offline, buzzer) — **versi stabil** |
-| `deteksi_jatuh_v3/` | v2 + kirim heartbeat & status kejadian ke server lewat WiFi |
+| `deteksi_jatuh_v3/` | Firmware ESP32: deteksi jatuh, buzzer, kirim data ke server lewat WiFi |
 | `server/` | API + dashboard, siap Docker |
-| `baca_mpu*`, `i2c_scanner`, `fall_detector` | Sketch percobaan awal |
 
 ## Deploy server (homeserver, Docker)
 
