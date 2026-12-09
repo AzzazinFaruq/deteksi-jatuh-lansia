@@ -9,4 +9,4 @@ HANDOFF.md
 server/deteksi-jatuh
 
 # hasil compile Arduino (memuat password WiFi)
-deteksi_jatuh_v3/build/
+deteksi_jatuh_v3*/build/

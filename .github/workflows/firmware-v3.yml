@@ -1,4 +1,4 @@
-# Hanya mengetes apakah deteksi_jatuh_v3 bisa di-compile, memakai config contoh.
+# Hanya mengetes apakah deteksi_jatuh_v3 (ESP32) & deteksi_jatuh_v3_c3 (ESP32-C3) bisa di-compile, memakai config contoh.
 # SENGAJA tanpa secrets dan tanpa upload firmware: file .bin memuat password WiFi
 # & API key, dan artifact repo publik bisa diunduh orang lain.
 # Untuk flash ke ESP32, compile di laptop: deteksi_jatuh_v3/flash.sh
@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ["deteksi_jatuh_v3/**", ".github/workflows/firmware-v3.yml"]
+    paths: ["deteksi_jatuh_v3/**", "deteksi_jatuh_v3_c3/**", ".github/workflows/firmware-v3.yml"]
 
 permissions:
   contents: read
@@ -16,9 +16,15 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - sketch: deteksi_jatuh_v3
+            fqbn: esp32:esp32:esp32
+          - sketch: deteksi_jatuh_v3_c3
+            fqbn: esp32:esp32:esp32c3:CDCOnBoot=cdc
     env:
       CORE: esp32:esp32@2.0.17
-      FQBN: esp32:esp32:esp32
     steps:
       - uses: actions/checkout@v4
 
@@ -38,7 +44,7 @@ jobs:
           arduino-cli core install "$CORE"
 
       - name: Pakai config contoh
-        run: cp deteksi_jatuh_v3/config.example.h deteksi_jatuh_v3/config.h
+        run: cp ${{ matrix.sketch }}/config.example.h ${{ matrix.sketch }}/config.h
 
       - name: Compile
-        run: arduino-cli compile --fqbn "$FQBN" deteksi_jatuh_v3
+        run: arduino-cli compile --fqbn "${{ matrix.fqbn }}" ${{ matrix.sketch }}

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Compile v3 di laptop (memakai config.h), lalu flash ke ESP32.
+# Compile v3 di laptop (memakai config.h), lalu flash ke ESP32 biasa (versi C3: ../deteksi_jatuh_v3_c3/flash.sh).
 #
 #   ./flash.sh                 # compile baru + flash ke /dev/ttyUSB0
 #   ./flash.sh /dev/ttyUSB1    # port lain
