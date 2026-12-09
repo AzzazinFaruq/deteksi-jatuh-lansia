@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import Ikon from './Ikon.jsx'
-import { STATUS, jam, sejak, waktu } from '../format.js'
+import { STATUS, buzzer, jam, menungguAlat, sejak, waktu } from '../format.js'
 
 export const Badge = ({ warna, children }) => <span className={'badge ' + warna}>{children}</span>
 export const StatusBadge = ({ s }) => <Badge warna={STATUS[s]?.[1]}>{STATUS[s]?.[0] || s}</Badge>
@@ -56,8 +56,10 @@ export function Peringatan({ k, d }) {
   const [galat, setGalat] = useState('')
   const alat = d.perangkat.find((p) => p.kode === k.perangkat)
   const darurat = k.status === 'darurat'
+  const tunggu = menungguAlat(k)
+  const selesai = k.status === 'ditangani'
   const aman = async () => {
-    if (!confirm('Pastikan kondisi pengguna sudah dicek. Tandai sudah ditangani?')) return
+    if (!confirm('Pastikan kondisi pengguna sudah dicek. Tandai sudah ditangani dan matikan buzzer di alat?')) return
     setSibuk(true); setGalat('')
     try { await d.tangani(k.id) } catch (e) { setGalat(e.message) }
     setSibuk(false)
@@ -65,26 +67,35 @@ export function Peringatan({ k, d }) {
   const tahap = [
     ['Deteksi jatuh', k.waktu],
     ['Darurat (30 dtk tanpa respons)', k.darurat_pada],
-    ['Penanganan selesai', k.ditangani_pada],
+    ['Ditandai aman (perintah matikan dikirim)', k.ditangani_pada],
+    ['Buzzer di alat mati', k.alarm_mati_pada],
   ]
+  const [bz, bzWarna] = buzzer(k)
   return (
     <article className="peringatan">
-      <div className={'spanduk ' + (darurat ? 'merah' : 'kuning')} role="alert">
+      {selesai
+        ? <div className={'spanduk ' + (tunggu ? 'biru' : 'hijau')} role="status">
+            <Ikon n={tunggu ? 'awas' : 'cek'} s={44} />
+            <div><h2>{tunggu ? 'Mematikan buzzer di alat…' : 'Buzzer di alat sudah mati'}</h2>
+              <p>{tunggu ? 'Perintah terkirim. Menunggu alat mengonfirmasi (alat harus tersambung WiFi).' : 'Alat mengonfirmasi perintah dari dashboard.'}</p></div>
+            <span>{d.nama(k.perangkat)}</span></div>
+        : <div className={'spanduk ' + (darurat ? 'merah' : 'kuning')} role="alert">
         <Ikon n="awas" s={44} />
         <div><h2>{darurat ? 'DARURAT' : 'Peringatan'}: {d.nama(k.perangkat)} terdeteksi jatuh</h2>
           <p>{darurat ? 'Alarm tidak dibatalkan. Segera cek kondisinya.' : 'Pengguna masih bisa membatalkan lewat tombol di alat.'}</p></div>
         <span>{waktu(k.waktu)} ({sejak(k.waktu)})</span>
-      </div>
+      </div>}
       <div className="dua">
         <section className="kartu"><h3>Status penanganan</h3>
           <ol className="tahap">{tahap.map(([n, t]) => <li key={n} className={t ? 'ya' : ''}><b>{n}</b><small>{t ? jam(t) : '-'}</small></li>)}</ol>
+          <p>Buzzer alat: <Badge warna={bzWarna}>{bz}</Badge></p>
           <p className="muted">Benturan {k.puncak_g} g • Putaran {k.puncak_dps}°/s • Kemiringan {k.tilt}°</p>
         </section>
         <section className="kartu aksi"><h3>Aksi cepat</h3>
           {alat?.kontak_telepon
             ? <a className="tombol" href={'tel:' + alat.kontak_telepon.replace(/[ -]/g, '')}><Ikon n="telepon" /> Telepon {alat.kontak_nama || 'kontak darurat'}</a>
             : <a className="tombol kedua" href="#/pengaturan">Isi kontak darurat</a>}
-          <button className="tombol kedua" disabled={sibuk} onClick={aman}><Ikon n="cek" /> Konfirmasi aman</button>
+          {!selesai && <button className="tombol kedua" disabled={sibuk} onClick={aman}><Ikon n="cek" /> Konfirmasi aman & matikan buzzer</button>}
           {galat && <p className="galat" role="alert">{galat}</p>}
         </section>
       </div>

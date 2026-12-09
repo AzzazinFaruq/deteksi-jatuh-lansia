@@ -2,6 +2,12 @@ import Ikon from '../components/Ikon.jsx'
 import { Aktivitas, Baterai, GrafikSensor, Judul, Kosong } from '../components/Bagian.jsx'
 import { isAktif, sejak } from '../format.js'
 
+const MASALAH = {
+  mpu: 'Sensor gerak (MPU6050) tidak terbaca. Deteksi jatuh MATI. Cek kabel sensor lalu tekan reset di alat.',
+  kal_sensor: 'Kalibrasi sensor belum dilakukan: letakkan alat datar di meja lalu tahan tombol 5 detik.',
+  kal_postur: 'Kalibrasi postur belum dilakukan, deteksi jatuh belum aktif: pakai alat, berdiri normal, tekan tombol singkat.',
+}
+
 const Kartu = ({ warna, ikon, judul, children }) => (
   <div className={'ringkas ' + warna}><span className="bulat"><Ikon n={ikon} s={24} /></span><div><small>{judul}</small><div className="isi">{children}</div></div></div>
 )
@@ -14,6 +20,9 @@ export default function Dashboard({ d }) {
   return (
     <>
       <Judul teks="Dashboard" sub="Ringkasan kondisi pengguna dan perangkat" />
+      {alat.online && alat.masalah && (
+        <div className="spanduk kuning" role="alert"><Ikon n="awas" s={32} />
+          <div><h2>Alat perlu diperiksa</h2>{alat.masalah.split(',').map((m) => <p key={m}>{MASALAH[m] || m}</p>)}</div></div>)}
       <div className="empat">
         <Kartu warna={alat.online ? 'hijau' : 'abu'} ikon="sabuk" judul="Status sabuk">{alat.online ? 'Terhubung' : 'Terputus'}<small>{sejak(alat.terakhir_aktif)}</small></Kartu>
         <Kartu warna="biru" ikon="baterai" judul="Baterai"><Baterai nilai={alat.baterai} /></Kartu>

@@ -65,6 +65,7 @@ func main() {
 	alat.POST("/heartbeat", controllers.Heartbeat)
 	alat.POST("/kejadian", controllers.LaporKejadian)
 	alat.POST("/telemetri", controllers.TerimaTelemetri)
+	alat.GET("/perintah", controllers.AmbilPerintah)
 
 	api.POST("/login", controllers.Login)
 	api.POST("/logout", controllers.Logout)

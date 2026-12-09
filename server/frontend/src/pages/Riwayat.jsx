@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import { Judul, Kosong, StatusBadge } from '../components/Bagian.jsx'
-import { waktu } from '../format.js'
+import { Badge, Judul, Kosong, StatusBadge } from '../components/Bagian.jsx'
+import { buzzer, waktu } from '../format.js'
 
 const awalHari = (mundur) => { const t = new Date(); t.setHours(0, 0, 0, 0); t.setDate(t.getDate() - mundur); return t }
 
@@ -29,8 +29,8 @@ export default function Riwayat({ d }) {
             <small>{hari <= 7 ? t.toLocaleDateString('id-ID', { weekday: 'short' }) : i % 5 === 0 ? t.getDate() : ' '}</small></div>
         ))}</div></section>
       <section className="kartu tabel">
-        {data.length ? <table><thead><tr><th>Waktu</th><th>Status</th><th>Benturan</th><th>Putaran</th><th>Kemiringan</th></tr></thead>
-          <tbody>{data.map((k) => <tr key={k.id}><td>{waktu(k.waktu)}</td><td><StatusBadge s={k.status} /></td><td>{k.puncak_g} g</td><td>{k.puncak_dps}°/s</td><td>{k.tilt}°</td></tr>)}</tbody></table>
+        {data.length ? <table><thead><tr><th>Waktu</th><th>Status</th><th>Buzzer alat</th><th>Benturan</th><th>Putaran</th><th>Kemiringan</th></tr></thead>
+          <tbody>{data.map((k) => <tr key={k.id}><td>{waktu(k.waktu)}</td><td><StatusBadge s={k.status} /></td><td><Badge warna={buzzer(k)[1]}>{buzzer(k)[0]}</Badge></td><td>{k.puncak_g} g</td><td>{k.puncak_dps}°/s</td><td>{k.tilt}°</td></tr>)}</tbody></table>
           : <Kosong>Tidak ada kejadian pada rentang ini.</Kosong>}
       </section>
     </>

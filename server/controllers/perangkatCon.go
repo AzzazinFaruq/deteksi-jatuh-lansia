@@ -14,6 +14,7 @@ import (
 )
 
 var namaPerangkat = regexp.MustCompile(`^[A-Za-z0-9_-]{1,30}$`)
+var daftarMasalah = regexp.MustCompile(`^[a-z_]{0,20}(,[a-z_]{1,20}){0,4}$`)
 var nomorTelepon = regexp.MustCompile(`^(\+?[0-9][0-9 -]{2,18})?$`) // boleh kosong
 
 // Catat bahwa perangkat masih hidup (dipakai heartbeat & laporan kejadian)
@@ -45,13 +46,15 @@ func Heartbeat(c *gin.Context) {
 		Perangkat string `json:"perangkat" binding:"required"`
 		Rssi      int    `json:"rssi"`
 		Baterai   *int   `json:"baterai" binding:"omitempty,gte=0,lte=100"`
+		Masalah   string `json:"masalah"` // kosong = alat sehat
 	}
-	if err := c.ShouldBindJSON(&req); err != nil || !namaPerangkat.MatchString(req.Perangkat) {
+	if err := c.ShouldBindJSON(&req); err != nil || !namaPerangkat.MatchString(req.Perangkat) ||
+		!daftarMasalah.MatchString(req.Masalah) {
 		c.JSON(http.StatusUnprocessableEntity, gin.H{"ok": false, "error": "Invalid values"})
 		return
 	}
 
-	if _, err := tandaiAktif(models.Perangkat{Kode: req.Perangkat, Rssi: req.Rssi, Baterai: req.Baterai}, "baterai"); err != nil {
+	if _, err := tandaiAktif(models.Perangkat{Kode: req.Perangkat, Rssi: req.Rssi, Baterai: req.Baterai, Masalah: req.Masalah}, "baterai", "masalah"); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"ok": false, "error": "Server error"})
 		return
 	}

@@ -7,7 +7,12 @@ import "time"
 //	alarm      -> ESP32 mendeteksi jatuh, buzzer bunyi, lansia masih bisa membatalkan
 //	dibatalkan -> lansia menekan tombol (alarm palsu / tidak apa-apa)
 //	darurat    -> 30 dtk tidak dibatalkan, keluarga perlu bertindak
-//	ditangani  -> keluarga menandai sudah ditangani dari dashboard
+//	ditangani  -> keluarga menandai sudah ditangani dari dashboard (sekaligus perintah matikan buzzer)
+//
+// LaporAlarmMati bukan status: laporan alat bahwa buzzer sudah berhenti karena
+// perintah dari dashboard. Hanya mengisi AlarmMatiPada, status tidak berubah.
+const LaporAlarmMati = "alarm_mati"
+
 const (
 	StatusAlarm      = "alarm"
 	StatusDibatalkan = "dibatalkan"
@@ -26,7 +31,8 @@ type Kejadian struct {
 	Waktu          time.Time  `json:"waktu" gorm:"not null;index"`
 	DiperbaruiPada time.Time  `json:"diperbarui_pada" gorm:"not null"`
 	DaruratPada    *time.Time `json:"darurat_pada"`
-	DitanganiPada  *time.Time `json:"ditangani_pada"`
+	DitanganiPada  *time.Time `json:"ditangani_pada"`  // keluarga menekan "aman" = perintah matikan dikirim
+	AlarmMatiPada  *time.Time `json:"alarm_mati_pada"` // alat konfirmasi buzzer berhenti (tombol alat / perintah dashboard)
 }
 
 func (Kejadian) TableName() string { return "kejadian" }

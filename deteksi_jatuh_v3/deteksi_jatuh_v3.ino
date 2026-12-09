@@ -1,11 +1,16 @@
 /*
- * DETEKSI JATUH LANSIA v3 - MPU6050 + ESP32 (dipasang di sabuk/pinggang)
+ * DETEKSI JATUH LANSIA v3 - MPU6050 + ESP32 biasa (dipasang di sabuk/pinggang)
+ *   Versi ESP32-C3 Super Mini: folder deteksi_jatuh_v3_c3
  *
  * Baru di v3: kirim data ke server (WiFi + HTTP) -> tampil di dashboard.
- *   - Heartbeat tiap 30 dtk  -> dashboard tahu alat masih hidup (online/offline)
+ *   - Heartbeat tiap 30 dtk  -> dashboard tahu alat masih hidup (online/offline),
+ *                               ikut membawa masalah alat (MPU hilang, belum kalibrasi)
  *   - Status kejadian jatuh  -> "alarm" saat jatuh terkonfirmasi,
  *                               "dibatalkan" kalau tombol ditekan,
- *                               "darurat" kalau 30 dtk tidak dibatalkan
+ *                               "darurat" kalau 30 dtk tidak dibatalkan,
+ *                               "alarm_mati" setelah dimatikan dari dashboard
+ *   - Matikan alarm dari web -> selama alarm bunyi, alat bertanya ke server
+ *                               tiap 1 dtk (GET /api/perintah)
  *   Isi WiFi & alamat server di file config.h (tab sebelah di Arduino IDE).
  *   Pengiriman berjalan di "task" terpisah, jadi deteksi jatuh (100 Hz)
  *   tidak terganggu walaupun WiFi lambat atau server mati.
@@ -13,8 +18,9 @@
  * Wiring:
  *   MPU6050 : VCC->3V3, GND->GND, SCL->GPIO22, SDA->GPIO21, AD0->GND
  *   Buzzer  : kaki (+) -> GPIO23, kaki (-) -> GND   (buzzer aktif)
- *   Tombol  : memakai tombol BOOT bawaan board (GPIO0). Bisa diganti tombol
- *             luar: satu kaki ke GPIO pilihan, kaki lain ke GND.
+ *   Tombol  : memakai tombol BOOT bawaan board (GPIO0).
+ *   Baterai : pembagi R1/R2 100k ke GPIO34 (opsional, lihat BATERAI_PIN)
+ *   Tombol bisa diganti tombol luar: satu kaki ke GPIO pilihan, kaki lain ke GND.
  *
  * Cara pakai tombol:
  *   - Tekan SINGKAT (< 1,5 dtk)  : kalibrasi POSTUR (alat sudah di sabuk,
@@ -51,7 +57,7 @@
 // Harus di atas semua fungsi: Arduino otomatis membuat prototype fungsi
 // di atas fungsi pertama, jadi tipe ini harus sudah dikenal sebelumnya.
 struct Laporan {
-  char  status[12];   // "alarm" / "dibatalkan" / "darurat"
+  char  status[12];   // "alarm" / "dibatalkan" / "darurat" / "alarm_mati"
   char  kode[9];
   float g, dps, tilt;
 };
@@ -133,6 +139,9 @@ float evtPeakA = 0, evtPeakG = 0;   // puncak selama gangguan berlangsung
 float fallA = 0, fallG = 0;         // nilai yang "dibekukan" saat benturan terdeteksi
 float fallTilt = 0;                 // rata-rata kemiringan saat konfirmasi
 char  kodeKejadian[9] = "";         // kode unik kejadian (8 karakter hex)
+volatile bool mpuHilang = false;      // MPU tidak menjawab -> dilaporkan ke dashboard
+int gagalBaca = 0;                    // berapa kali berturut-turut MPU gagal dibaca
+volatile bool matikanDariWeb = false; // diisi netTask saat dashboard menekan "matikan alarm"
 
 unsigned long lastSampleUs = 0;
 bool  buzzOn = false;
@@ -228,8 +237,21 @@ int persenBaterai() {
   return 100;
 }
 
+// Daftar masalah alat untuk dashboard, dipisah koma (kosong = sehat)
+String daftarMasalah() {
+  String m;
+  if (mpuHilang)                  m += "mpu,";
+  else {
+    if (!sensorCalOk)             m += "kal_sensor,";
+    if (!postureReady)            m += "kal_postur,";
+  }
+  if (m.length()) m.remove(m.length() - 1);
+  return m;
+}
+
 bool kirimHeartbeat() {
-  String body = String("{\"perangkat\":\"") + DEVICE_ID + "\",\"rssi\":" + WiFi.RSSI();
+  String body = String("{\"perangkat\":\"") + DEVICE_ID + "\",\"rssi\":" + WiFi.RSSI()
+              + ",\"masalah\":\"" + daftarMasalah() + "\"";
   if (BATERAI_PIN >= 0) body += String(",\"baterai\":") + persenBaterai();
   body += "}";
   return postJson("/api/heartbeat", body, 5000) == 200;
@@ -248,6 +270,22 @@ bool kirimTelemetri() {
            "{\"perangkat\":\"%s\",\"ax\":%.3f,\"ay\":%.3f,\"az\":%.3f,\"gyro\":%.1f,\"tilt\":%s}",
            DEVICE_ID, s.ax, s.ay, s.az, s.gyro, tilt);
   return postJson("/api/telemetri", body, 1500) == 200;   // batas pendek: laporan jatuh jangan lama menunggu
+}
+
+// Selama alarm bunyi: tanya server apakah alarm dimatikan dari dashboard
+void cekPerintah() {
+  if (WiFi.status() != WL_CONNECTED) return;
+  char kode[9];
+  memcpy(kode, kodeKejadian, sizeof(kode));
+  HTTPClient http;
+  http.setConnectTimeout(1500);
+  http.setTimeout(1500);
+  if (!http.begin(String(SERVER_URL) + "/api/perintah?perangkat=" + DEVICE_ID)) return;
+  http.addHeader("X-API-Key", API_KEY);
+  if (http.GET() == 200 && kode[0] &&
+      http.getString().indexOf(String("\"matikan\":\"") + kode + "\"") >= 0)
+    matikanDariWeb = true;
+  http.end();
 }
 
 bool kirimLaporan(const Laporan &l) {
@@ -270,6 +308,8 @@ void netTask(void *) {
   unsigned long lastHb = 0;
   bool hbPertama = true;
   unsigned long lastTel = 0, jedaTel = TELEMETRI_MS;
+  unsigned long lastCek = 0;
+  String masalahTerkirim = "";
   Laporan l;
 
   for (;;) {
@@ -287,8 +327,14 @@ void netTask(void *) {
       }
     }
 
-    if (tersambung && (hbPertama || millis() - lastHb >= HEARTBEAT_MS)) {
-      if (kirimHeartbeat()) hbPertama = false;
+    if (tersambung && state == ALARM && !matikanDariWeb && millis() - lastCek >= 1000) {
+      lastCek = millis();
+      cekPerintah();
+    }
+
+    String masalah = daftarMasalah();   // berubah -> langsung kabari dashboard
+    if (tersambung && (hbPertama || millis() - lastHb >= HEARTBEAT_MS || masalah != masalahTerkirim)) {
+      if (kirimHeartbeat()) { hbPertama = false; masalahTerkirim = masalah; }
       lastHb = millis();   // kalau gagal, dicoba lagi di jadwal berikutnya
     }
 
@@ -332,6 +378,7 @@ void startAlarm() {
   state = ALARM;
   stateStartMs = millis();
   notified = false;
+  matikanDariWeb = false;
   snprintf(kodeKejadian, sizeof(kodeKejadian), "%08lx", (unsigned long)esp_random());
   Serial.println("!!! JATUH TERKONFIRMASI - ALARM !!! (tekan tombol singkat untuk membatalkan)");
   laporkan("alarm");
@@ -508,9 +555,19 @@ void setup() {
   Wire.begin(SDA_PIN, SCL_PIN);
   Wire.setClock(100000);
 
+  prefs.begin("jatuh_cfg", false);
+  loadCal();
+
+  // Jaringan berjalan di core 0 (loop() di core 1), jadi tidak mengganggu deteksi.
+  // Dinyalakan sebelum cek MPU supaya masalah sensor tetap terlapor ke dashboard.
+  antrianLaporan = xQueueCreate(8, sizeof(Laporan));
+  xTaskCreatePinnedToCore(netTask, "net", 8192, nullptr, 1, nullptr, 0);
+  Serial.printf("Perangkat %s, server %s\n", DEVICE_ID, SERVER_URL);
+
   uint8_t found = findMPU();
   if (found == 0) {
-    Serial.println("MPU tidak ditemukan. Cek wiring.");
+    mpuHilang = true;
+    Serial.println("MPU tidak ditemukan. Cek wiring lalu tekan reset.");
     while (true) { beep(3, 100, 100); delay(2000); }
   }
   mpuAddr = found;
@@ -524,9 +581,6 @@ void setup() {
   writeReg(REG_GYRO_CONFIG, 0x10);  // +/-1000 dps (cocok dgn GYRO_SCALE 32.8)
   delay(100);
 
-  prefs.begin("jatuh_cfg", false);
-  loadCal();
-
   if (!sensorCalOk)
     Serial.println("Info: kalibrasi SENSOR belum pernah dilakukan (tahan tombol 5 dtk, alat di meja).");
   if (postureReady) {
@@ -536,10 +590,6 @@ void setup() {
     Serial.println("PERLU kalibrasi POSTUR: pasang di sabuk, berdiri normal, tekan tombol singkat.");
   }
 
-  // Jaringan berjalan di core 0 (loop() di core 1), jadi tidak mengganggu deteksi
-  antrianLaporan = xQueueCreate(8, sizeof(Laporan));
-  xTaskCreatePinnedToCore(netTask, "net", 8192, nullptr, 1, nullptr, 0);
-  Serial.printf("Perangkat %s, server %s\n", DEVICE_ID, SERVER_URL);
 
   beep(1, 300, 0);   // tanda alat siap
   lastSampleUs = micros();
@@ -558,7 +608,16 @@ void loop() {
   if (nowUs - lastSampleUs > SAMPLE_US * 5) lastSampleUs = nowUs;   // kalau tertinggal jauh
 
   float ax, ay, az, gx, gy, gz;
-  if (!readMPU(ax, ay, az, gx, gy, gz)) return;
+  if (!readMPU(ax, ay, az, gx, gy, gz)) {
+    if (++gagalBaca == 100 && !mpuHilang) {   // 1 dtk tidak terbaca -> kabel lepas?
+      mpuHilang = true;
+      Serial.println("!! MPU berhenti menjawab. Cek kabel.");
+    }
+    return;
+  }
+  if (mpuHilang) Serial.println(">> MPU terbaca lagi.");
+  gagalBaca = 0;
+  mpuHilang = false;
 
   float aMag = sqrt(ax*ax + ay*ay + az*az);
   float gMag = sqrt(gx*gx + gy*gy + gz*gz);
@@ -654,6 +713,16 @@ void loop() {
       break;
 
     case ALARM:
+      if (matikanDariWeb) {      // keluarga menekan "matikan alarm" di dashboard
+        matikanDariWeb = false;
+        digitalWrite(BUZZER_PIN, LOW);
+        buzzOn = false;
+        state = MONITOR;
+        evtPeakA = evtPeakG = 0;
+        Serial.println(">> Alarm dimatikan dari dashboard. Kembali memantau.");
+        laporkan("alarm_mati");  // konfirmasi ke server: buzzer benar-benar sudah berhenti
+        break;
+      }
       if (!notified && now - stateStartMs >= NOTIFY_AFTER_MS) {
         notified = true;
         Serial.println(">> Alarm tidak dibatalkan 30 dtk -> status DARURAT dikirim ke server.");

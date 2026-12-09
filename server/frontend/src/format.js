@@ -18,3 +18,20 @@ export const STATUS = {
   ditangani: ['Sudah ditangani', 'hijau'],
 }
 export const isAktif = (k) => k.status === 'alarm' || k.status === 'darurat'
+
+// Sudah ditandai aman di dashboard, tetapi alat belum konfirmasi buzzer mati
+const BATAS_TUNGGU = 5 * 60e3
+export const menungguAlat = (k) => k.status === 'ditangani' && !k.alarm_mati_pada && k.ditangani_pada &&
+  Date.now() - Date.parse(k.ditangani_pada) < BATAS_TUNGGU
+// Kartu peringatan tetap tampil sampai alat konfirmasi, plus 15 dtk supaya hasilnya terlihat
+export const tampilPeringatan = (k) => isAktif(k) || menungguAlat(k) ||
+  (k.status === 'ditangani' && k.alarm_mati_pada && Date.now() - Date.parse(k.alarm_mati_pada) < 15e3)
+
+// Keadaan buzzer di alat untuk satu kejadian: [teks, warna]
+export function buzzer(k) {
+  if (k.alarm_mati_pada) return ['Mati ' + jam(k.alarm_mati_pada), 'hijau']
+  if (isAktif(k)) return ['Berbunyi', 'merah']
+  if (menungguAlat(k)) return ['Menunggu konfirmasi alat', 'kuning']
+  if (k.status === 'dibatalkan') return ['Mati', 'hijau']      // data lama sebelum ada konfirmasi
+  return ['Tanpa konfirmasi alat', 'abu']
+}

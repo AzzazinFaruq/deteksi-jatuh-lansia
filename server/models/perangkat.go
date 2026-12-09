@@ -14,6 +14,7 @@ type Perangkat struct {
 	Baterai       *int      `json:"baterai"` // persen; null = alat belum punya pembaca baterai
 	KontakNama    string    `json:"kontak_nama" gorm:"type:varchar(100)"`
 	KontakTelepon string    `json:"kontak_telepon" gorm:"type:varchar(20)"`
+	Masalah       string    `json:"masalah" gorm:"type:varchar(60)"` // dari alat, dipisah koma: mpu, kal_sensor, kal_postur
 	Online        bool      `json:"online" gorm:"-"`
 }
 

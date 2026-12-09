@@ -20,14 +20,15 @@ var kodeKejadian = regexp.MustCompile(`^[0-9a-fA-F]{8,16}$`)
 // POST /api/kejadian  (ESP32)
 // Dipanggil beberapa kali untuk satu kejadian dengan "kode" yang sama:
 //
-//	status "alarm" saat jatuh terkonfirmasi, lalu "dibatalkan" atau "darurat".
+//	status "alarm" saat jatuh terkonfirmasi, lalu "dibatalkan" atau "darurat",
+//	dan "alarm_mati" kalau buzzer dimatikan lewat dashboard (konfirmasi perintah).
 //
 // Kirim ulang dengan data yang sama aman (tidak membuat baris dobel).
 func LaporKejadian(c *gin.Context) {
 	var req struct {
 		Kode      string  `json:"kode" binding:"required"`
 		Perangkat string  `json:"perangkat" binding:"required"`
-		Status    string  `json:"status" binding:"required,oneof=alarm dibatalkan darurat"`
+		Status    string  `json:"status" binding:"required,oneof=alarm dibatalkan darurat alarm_mati"`
 		PuncakG   float64 `json:"puncak_g" binding:"gte=0,lte=16"`
 		PuncakDps float64 `json:"puncak_dps" binding:"gte=0,lte=2000"`
 		Tilt      float64 `json:"tilt" binding:"gte=0,lte=180"`
@@ -49,6 +50,11 @@ func LaporKejadian(c *gin.Context) {
 	err := models.DB.Where("kode = ?", req.Kode).First(&data).Error
 
 	switch {
+	case errors.Is(err, gorm.ErrRecordNotFound) && req.Status == models.LaporAlarmMati:
+		// Konfirmasi untuk kejadian yang tidak dikenal: tidak ada yang perlu dicatat
+		c.JSON(http.StatusNotFound, gin.H{"ok": false, "error": "Kejadian tidak ditemukan"})
+		return
+
 	case errors.Is(err, gorm.ErrRecordNotFound):
 		data = models.Kejadian{
 			Kode:           req.Kode,
@@ -62,6 +68,9 @@ func LaporKejadian(c *gin.Context) {
 		}
 		if req.Status == models.StatusDarurat {
 			data.DaruratPada = &now
+		}
+		if req.Status == models.StatusDibatalkan { // laporan "alarm" sebelumnya tidak sampai
+			data.AlarmMatiPada = &now
 		}
 		if err := models.DB.Create(&data).Error; err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"ok": false, "error": "Server error"})
@@ -77,15 +86,7 @@ func LaporKejadian(c *gin.Context) {
 			c.JSON(http.StatusConflict, gin.H{"ok": false, "error": "Kode milik perangkat lain"})
 			return
 		}
-		// Kalau keluarga sudah menandai "ditangani", status dari alat tidak menimpanya
-		if data.Status != models.StatusDitangani && data.Status != req.Status {
-			data.Status = req.Status
-			data.DiperbaruiPada = now
-			ubah := map[string]any{"status": data.Status, "diperbarui_pada": now}
-			if req.Status == models.StatusDarurat {
-				data.DaruratPada = &now
-				ubah["darurat_pada"] = now
-			}
+		if ubah := terapkanLaporan(&data, req.Status, now); ubah != nil {
 			if err := models.DB.Model(&data).Updates(ubah).Error; err != nil {
 				c.JSON(http.StatusInternalServerError, gin.H{"ok": false, "error": "Server error"})
 				return
@@ -95,6 +96,32 @@ func LaporKejadian(c *gin.Context) {
 
 	utils.SSE.Publish("kejadian", data)
 	c.JSON(http.StatusOK, gin.H{"ok": true, "id": data.Id, "status": data.Status})
+}
+
+// terapkanLaporan mengubah kejadian yang sudah ada sesuai laporan alat.
+// Hasilnya kolom yang berubah untuk disimpan; nil = tidak ada perubahan (kirim ulang).
+func terapkanLaporan(k *models.Kejadian, status string, now time.Time) map[string]any {
+	ubah := map[string]any{}
+	// Buzzer berhenti: dibatalkan lewat tombol alat, atau konfirmasi perintah dashboard
+	if (status == models.StatusDibatalkan || status == models.LaporAlarmMati) && k.AlarmMatiPada == nil {
+		k.AlarmMatiPada = &now
+		ubah["alarm_mati_pada"] = now
+	}
+	// "alarm_mati" bukan status, dan "ditangani" dari keluarga tidak ditimpa alat
+	if status != models.LaporAlarmMati && k.Status != models.StatusDitangani && k.Status != status {
+		k.Status = status
+		ubah["status"] = status
+		if status == models.StatusDarurat && k.DaruratPada == nil {
+			k.DaruratPada = &now
+			ubah["darurat_pada"] = now
+		}
+	}
+	if len(ubah) == 0 {
+		return nil
+	}
+	k.DiperbaruiPada = now
+	ubah["diperbarui_pada"] = now
+	return ubah
 }
 
 // GET /api/kejadian?perangkat=ALAT-01&limit=50  (dashboard, terbaru dulu)
@@ -146,4 +173,29 @@ func TanganiKejadian(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{"ok": true, "data": data})
+}
+
+// Perintah matikan berlaku sampai alat mengonfirmasi, paling lama selama ini
+const batasPerintah = 24 * time.Hour
+
+// GET /api/perintah?perangkat=ALAT-01  (ESP32, ditanya tiap detik selama alarm bunyi)
+// Balasan {"matikan":"<kode>"}: kejadian yang sudah ditandai aman di dashboard tetapi
+// buzzernya belum dikonfirmasi mati. Alat hanya menurut kalau kodenya sama dengan
+// alarm yang sedang bunyi. Dibaca dari database, jadi tetap berlaku walau server restart.
+func AmbilPerintah(c *gin.Context) {
+	p := c.Query("perangkat")
+	if !namaPerangkat.MatchString(p) {
+		c.JSON(http.StatusUnprocessableEntity, gin.H{"ok": false, "error": "Invalid values"})
+		return
+	}
+	var k models.Kejadian
+	err := models.DB.Select("kode").
+		Where("perangkat = ? AND status = ? AND alarm_mati_pada IS NULL AND ditangani_pada > ?",
+			p, models.StatusDitangani, time.Now().Add(-batasPerintah)).
+		Order("ditangani_pada DESC").First(&k).Error
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		c.JSON(http.StatusInternalServerError, gin.H{"ok": false, "error": "Server error"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"ok": true, "matikan": k.Kode})
 }

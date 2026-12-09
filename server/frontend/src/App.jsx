@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api } from './api.js'
 import { useData } from './useData.js'
-import { isAktif } from './format.js'
+import { isAktif, tampilPeringatan } from './format.js'
 import * as suara from './suara.js'
 import Ikon, { Logo } from './components/Ikon.jsx'
 import { Peringatan } from './components/Bagian.jsx'
@@ -58,7 +58,7 @@ function Aplikasi({ user, keluar }) {
           <button className="ikon hp" onClick={keluar} aria-label="Keluar"><Ikon n="keluar" /></button>
         </div>
         {d.galat && <p className="galat" role="alert">Gagal memuat data: {d.galat}</p>}
-        {hal !== 'notifikasi' && aktif.map((k) => <Peringatan key={k.id} k={k} d={d} />)}
+        {hal !== 'notifikasi' && d.kejadian.filter(tampilPeringatan).map((k) => <Peringatan key={k.id} k={k} d={d} />)}
         {d.siap ? <Halaman d={d} user={user} /> : <p className="kosong">Memuat…</p>}
       </main>
     </div>
