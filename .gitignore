@@ -6,6 +6,7 @@ server/.env
 .claude/
 HANDOFF.md
 *.pdf
+!Dokumentasi_Sistem_Deteksi_Jatuh.pdf
 server/deteksi-jatuh
 
 # hasil compile Arduino (memuat password WiFi)
