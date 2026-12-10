@@ -44,6 +44,7 @@ func main() {
 	if err := utils.SiapkanSesi(); err != nil {
 		log.Fatal(err)
 	}
+	go controllers.AwasiAlarm() // alarm tanpa kabar dari alat -> darurat; perintah tanpa kabar -> ditutup
 
 	router := gin.Default()
 	router.SetTrustedProxies(nil)
@@ -66,6 +67,7 @@ func main() {
 	alat.POST("/kejadian", controllers.LaporKejadian)
 	alat.POST("/telemetri", controllers.TerimaTelemetri)
 	alat.GET("/perintah", controllers.AmbilPerintah)
+	alat.POST("/kalibrasi", controllers.LaporKalibrasi)
 
 	api.POST("/login", controllers.Login)
 	api.POST("/logout", controllers.Logout)
@@ -76,8 +78,10 @@ func main() {
 	dash.GET("/telemetri", controllers.IndexTelemetri)
 	dash.GET("/perangkat", controllers.IndexPerangkat)
 	dash.PATCH("/perangkat/:kode", controllers.UbahPerangkat)
+	dash.POST("/perangkat/:kode/kalibrasi", controllers.MintaKalibrasi)
 	dash.GET("/kejadian", controllers.IndexKejadian)
 	dash.PATCH("/kejadian/:id/tangani", controllers.TanganiKejadian)
+	dash.GET("/riwayat-perintah", controllers.IndexPerintah)
 	dash.GET("/stream", controllers.Stream)
 
 	// Dashboard React (ikut masuk ke binary)

@@ -4,8 +4,8 @@ import { isAktif, sejak } from '../format.js'
 
 const MASALAH = {
   mpu: 'Sensor gerak (MPU6050) tidak terbaca. Deteksi jatuh MATI. Cek kabel sensor lalu tekan reset di alat.',
-  kal_sensor: 'Kalibrasi sensor belum dilakukan: letakkan alat datar di meja lalu tahan tombol 5 detik.',
-  kal_postur: 'Kalibrasi postur belum dilakukan, deteksi jatuh belum aktif: pakai alat, berdiri normal, tekan tombol singkat.',
+  kal_sensor: 'Kalibrasi sensor belum dilakukan: buka Pengaturan → Kalibrasi sensor (alat diletakkan datar di meja).',
+  kal_postur: 'Kalibrasi postur belum dilakukan, deteksi jatuh belum aktif: buka Pengaturan → Kalibrasi postur (pengguna memakai alat dan berdiri normal).',
 }
 
 const Kartu = ({ warna, ikon, judul, children }) => (

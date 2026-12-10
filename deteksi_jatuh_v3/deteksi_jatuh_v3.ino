@@ -29,6 +29,8 @@
  *   - Tahan 5 DETIK              : kalibrasi SENSOR (lepas alat dari sabuk,
  *                                  letakkan DATAR di meja, chip menghadap atas).
  *                                  Cukup dilakukan sekali; hasilnya disimpan.
+ *   Kedua kalibrasi juga bisa dimulai dari dashboard (Pengaturan -> Kalibrasi);
+ *   alat bertanya ke server tiap 3 dtk, hasilnya dilaporkan balik ke dashboard.
  *
  * Logika deteksi jatuh (3 tahap):
  *   1. Benturan : aMag > IMPACT_G, dan dalam 0,5 dtk sebelumnya ada putaran > SPIN_DPS
@@ -60,6 +62,12 @@ struct Laporan {
   char  status[12];   // "alarm" / "dibatalkan" / "darurat" / "alarm_mati"
   char  kode[9];
   float g, dps, tilt;
+};
+
+// Laporan kalibrasi ke dashboard (POST /api/kalibrasi)
+struct LaporanKal {
+  char jenis[8];      // "sensor" / "postur"
+  char status[10];    // "mulai" / "berhasil" / "gagal"
 };
 
 // Data sensor terakhir, dibagi dari loop() (core 1) ke netTask (core 0)
@@ -142,6 +150,8 @@ char  kodeKejadian[9] = "";         // kode unik kejadian (8 karakter hex)
 volatile bool mpuHilang = false;      // MPU tidak menjawab -> dilaporkan ke dashboard
 int gagalBaca = 0;                    // berapa kali berturut-turut MPU gagal dibaca
 volatile bool matikanDariWeb = false; // diisi netTask saat dashboard menekan "matikan alarm"
+volatile uint8_t kalDariWeb = 0;      // diisi netTask: 1 = kalibrasi sensor, 2 = postur (dari dashboard)
+volatile bool sedangKal = false;      // kalibrasi sedang berjalan -> jangan ambil perintah baru
 
 unsigned long lastSampleUs = 0;
 bool  buzzOn = false;
@@ -209,6 +219,7 @@ const unsigned long HEARTBEAT_MS = 30000;
 const int KIRIM_ULANG_MAKS = 10;        // ~30 dtk mencoba kalau server/WiFi bermasalah
 
 QueueHandle_t antrianLaporan;   // struct Laporan didefinisikan di atas (dekat #include)
+QueueHandle_t antrianKal;       // struct LaporanKal
 
 // Kirim JSON ke server, hasilnya kode HTTP (negatif = gagal tersambung)
 int postJson(const char *path, const String &body, int batasMs) {
@@ -272,20 +283,34 @@ bool kirimTelemetri() {
   return postJson("/api/telemetri", body, 1500) == 200;   // batas pendek: laporan jatuh jangan lama menunggu
 }
 
-// Selama alarm bunyi: tanya server apakah alarm dimatikan dari dashboard
-void cekPerintah() {
+// Tanya server: alarm dimatikan dari dashboard? (saat alarm)
+// atau ada permintaan kalibrasi? (siap = sedang memantau, bukan alarm/kalibrasi)
+void cekPerintah(bool siap) {
   if (WiFi.status() != WL_CONNECTED) return;
   char kode[9];
   memcpy(kode, kodeKejadian, sizeof(kode));
   HTTPClient http;
   http.setConnectTimeout(1500);
   http.setTimeout(1500);
-  if (!http.begin(String(SERVER_URL) + "/api/perintah?perangkat=" + DEVICE_ID)) return;
+  if (!http.begin(String(SERVER_URL) + "/api/perintah?perangkat=" + DEVICE_ID + (siap ? "&siap=1" : ""))) return;
   http.addHeader("X-API-Key", API_KEY);
-  if (http.GET() == 200 && kode[0] &&
-      http.getString().indexOf(String("\"matikan\":\"") + kode + "\"") >= 0)
-    matikanDariWeb = true;
+  if (http.GET() == 200) {
+    String r = http.getString();
+    if (!siap && state == ALARM && kode[0] && r.indexOf(String("\"matikan\":\"") + kode + "\"") >= 0)
+      matikanDariWeb = true;
+    if (siap && r.indexOf("\"kalibrasi\":\"sensor\"") >= 0) kalDariWeb = 1;
+    if (siap && r.indexOf("\"kalibrasi\":\"postur\"") >= 0) kalDariWeb = 2;
+  }
   http.end();
+}
+
+bool kirimKalibrasi(const LaporanKal &k) {
+  char body[120];
+  snprintf(body, sizeof(body), "{\"perangkat\":\"%s\",\"jenis\":\"%s\",\"status\":\"%s\"}",
+           DEVICE_ID, k.jenis, k.status);
+  int code = postJson("/api/kalibrasi", body, 3000);
+  Serial.printf("[NET] kalibrasi %s %s -> HTTP %d\n", k.jenis, k.status, code);
+  return code == 200;
 }
 
 bool kirimLaporan(const Laporan &l) {
@@ -311,6 +336,7 @@ void netTask(void *) {
   unsigned long lastCek = 0;
   String masalahTerkirim = "";
   Laporan l;
+  LaporanKal lk;
 
   for (;;) {
     bool tersambung = WiFi.status() == WL_CONNECTED;
@@ -327,9 +353,15 @@ void netTask(void *) {
       }
     }
 
-    if (tersambung && state == ALARM && !matikanDariWeb && millis() - lastCek >= 1000) {
+    // Hasil kalibrasi: dicoba sekali (cukup untuk info di dashboard)
+    if (xQueueReceive(antrianKal, &lk, 0) == pdTRUE) kirimKalibrasi(lk);
+
+    // Perintah dari dashboard: tiap 1 dtk selama alarm, tiap 3 dtk saat memantau
+    bool alarm = state == ALARM && !matikanDariWeb;
+    bool siap  = state == MONITOR && !sedangKal && !kalDariWeb;
+    if (tersambung && (alarm || siap) && millis() - lastCek >= (alarm ? 1000UL : 3000UL)) {
       lastCek = millis();
-      cekPerintah();
+      cekPerintah(siap);
     }
 
     String masalah = daftarMasalah();   // berubah -> langsung kabari dashboard
@@ -355,6 +387,13 @@ void laporkan(const char *status) {
   l.g = fallA; l.dps = fallG; l.tilt = fallTilt;
   if (xQueueSend(antrianLaporan, &l, 0) != pdTRUE)
     Serial.println("[NET] Antrian penuh, laporan dilewati.");
+}
+
+void laporKal(const char *jenis, const char *status) {
+  LaporanKal k;
+  strncpy(k.jenis, jenis, sizeof(k.jenis));   k.jenis[sizeof(k.jenis) - 1] = '\0';
+  strncpy(k.status, status, sizeof(k.status)); k.status[sizeof(k.status) - 1] = '\0';
+  xQueueSend(antrianKal, &k, 0);
 }
 
 // ======================= BUZZER =======================
@@ -414,11 +453,13 @@ void loadCal() {
 }
 
 // ======================= KALIBRASI SENSOR (di meja) =======================
-void calibrateSensorFlat() {
+// jedaMs: waktu untuk meletakkan alat (tombol: 10 dtk; dashboard: alat sudah diletakkan, 3 dtk)
+void calibrateSensorFlat(unsigned long jedaMs) {
   Serial.println(">> KALIBRASI SENSOR: lepas alat dari sabuk, letakkan DATAR di meja,");
-  Serial.println("   chip menghadap ATAS, jangan disentuh. Mulai dalam 10 detik...");
+  Serial.printf("   chip menghadap ATAS, jangan disentuh. Mulai dalam %lu detik...\n", jedaMs / 1000);
+  laporKal("sensor", "mulai");
   beep(3, 100, 150);
-  delay(10000);
+  delay(jedaMs);
   beep(1, 100, 0);
 
   double s[6] = {0};
@@ -437,6 +478,7 @@ void calibrateSensorFlat() {
   float meanZ = (ok > 0) ? s[2] / ok : 0;
   if (ok < 500 || bad > ok / 10 || fabs(meanZ - 1.0) > 0.2) {
     Serial.println("   GAGAL: alat bergerak atau tidak datar/chip tidak menghadap atas. Ulangi.");
+    laporKal("sensor", "gagal");
     beep(1, 1000, 0);
     return;
   }
@@ -452,7 +494,8 @@ void calibrateSensorFlat() {
 
   Serial.printf("   Selesai & disimpan. Offset accel(g): %.3f, %.3f, %.3f | gyro(dps): %.2f, %.2f, %.2f\n",
                 axOff, ayOff, azOff, gxOff, gyOff, gzOff);
-  Serial.println("   Pasang kembali di sabuk, lalu lakukan kalibrasi POSTUR (tekan singkat).");
+  Serial.println("   Pasang kembali di sabuk, lalu lakukan kalibrasi POSTUR (tekan singkat / dashboard).");
+  laporKal("sensor", "berhasil");
   beep(2, 100, 150);
 }
 
@@ -460,6 +503,7 @@ void calibrateSensorFlat() {
 void calibratePosture() {
   Serial.println(">> KALIBRASI POSTUR: berdiri dalam posisi NORMAL sehari-hari");
   Serial.println("   (boleh bungkuk / pakai tongkat seperti biasa), lalu DIAM...");
+  laporKal("postur", "mulai");
   beep(1, 100, 0);
   delay(2000);              // jeda setelah menekan tombol supaya badan tenang
 
@@ -482,6 +526,7 @@ void calibratePosture() {
 
   if (ok < 200 || moving > ok * 3 / 10) {   // toleransi dinaikkan dari 10% -> 30%
     Serial.println("   GAGAL: terlalu banyak gerakan. Berdiri diam lalu ulangi.");
+    laporKal("postur", "gagal");
     beep(1, 1000, 0);
     return;
   }
@@ -498,6 +543,7 @@ void calibratePosture() {
   savePosture();
 
   Serial.printf("   Selesai & disimpan. Arah gravitasi patokan: %.3f, %.3f, %.3f\n", refX, refY, refZ);
+  laporKal("postur", "berhasil");
   beep(2, 100, 150);
 }
 
@@ -523,7 +569,9 @@ void handleButton() {
   if (b == LOW && !longFired && now - btnDownMs >= LONG_PRESS_MS) {   // ditahan 5 dtk
     longFired = true;
     if (state != ALARM) {
-      calibrateSensorFlat();
+      sedangKal = true;
+      calibrateSensorFlat(10000);
+      sedangKal = false;
       lastSampleUs = micros();
     }
   }
@@ -535,7 +583,9 @@ void handleButton() {
         stopAlarm();
       } else {
         state = MONITOR;
+        sedangKal = true;
         calibratePosture();
+        sedangKal = false;
         lastSampleUs = micros();
       }
     }
@@ -561,6 +611,7 @@ void setup() {
   // Jaringan berjalan di core 0 (loop() di core 1), jadi tidak mengganggu deteksi.
   // Dinyalakan sebelum cek MPU supaya masalah sensor tetap terlapor ke dashboard.
   antrianLaporan = xQueueCreate(8, sizeof(Laporan));
+  antrianKal     = xQueueCreate(4, sizeof(LaporanKal));
   xTaskCreatePinnedToCore(netTask, "net", 8192, nullptr, 1, nullptr, 0);
   Serial.printf("Perangkat %s, server %s\n", DEVICE_ID, SERVER_URL);
 
@@ -582,12 +633,12 @@ void setup() {
   delay(100);
 
   if (!sensorCalOk)
-    Serial.println("Info: kalibrasi SENSOR belum pernah dilakukan (tahan tombol 5 dtk, alat di meja).");
+    Serial.println("Info: kalibrasi SENSOR belum pernah dilakukan (dashboard, atau tahan tombol 5 dtk; alat di meja).");
   if (postureReady) {
     fx = refX; fy = refY; fz = refZ;
     Serial.println("Kalibrasi postur dimuat dari memori.");
   } else {
-    Serial.println("PERLU kalibrasi POSTUR: pasang di sabuk, berdiri normal, tekan tombol singkat.");
+    Serial.println("PERLU kalibrasi POSTUR: pasang di sabuk, berdiri normal, tekan tombol singkat / dashboard.");
   }
 
 
@@ -600,6 +651,19 @@ void setup() {
 void loop() {
   handleButton();
   updateAlarmBuzzer();
+
+  // Kalibrasi diminta dari dashboard (hanya saat memantau, tidak saat ada kejadian/alarm)
+  if (kalDariWeb && state == MONITOR) {
+    uint8_t jenis = kalDariWeb;
+    sedangKal = true;
+    kalDariWeb = 0;
+    Serial.println(">> Kalibrasi diminta dari dashboard.");
+    if (jenis == 1) calibrateSensorFlat(3000);
+    else            calibratePosture();
+    sedangKal = false;
+    lastSampleUs = micros();
+    return;
+  }
 
   // Jaga pembacaan tetap 100 Hz tanpa delay() supaya tombol & buzzer tetap responsif
   unsigned long nowUs = micros();
@@ -656,7 +720,7 @@ void loop() {
 
       if (!postureReady) {
         if (now - lastRemindMs >= REMIND_EVERY_MS) {
-          Serial.println("PERLU kalibrasi POSTUR (tekan tombol singkat saat berdiri normal).");
+          Serial.println("PERLU kalibrasi POSTUR (tombol singkat / dashboard, saat berdiri normal).");
           beep(2, 80, 120);
           lastRemindMs = now;
           lastSampleUs = micros();

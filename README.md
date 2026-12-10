@@ -57,6 +57,12 @@ go run .                                   # http://localhost:8000
 2. Isi WiFi (2.4 GHz), `SERVER_URL` (mis. `http://IP-HOMESERVER:8094`), `API_KEY` (sama dengan `.env`), `DEVICE_ID`.
 3. Upload lewat Arduino IDE atau `deteksi_jatuh_v3/flash.sh` (compile di laptop), cek Serial Monitor (115200): harus muncul `[NET] WiFi tersambung`.
 
+### Rangkaian (ESP32-C3 Super Mini)
+
+![Rangkaian SafeBelt ESP32-C3 Super Mini](pcb_lubang/rangkaian.png)
+
+Gambar dibuat dengan `pcb_lubang/rangkaian.py`; daftar sambungan ada di `pcb_lubang/sambungan.txt`.
+
 ## API
 
 | Method | Path | Dari | Keterangan |
@@ -70,7 +76,24 @@ go run .                                   # http://localhost:8000
 | GET | `/api/perangkat` | Dashboard | Daftar alat + online/offline |
 | PATCH | `/api/perangkat/:kode` | Dashboard | `{"nama","kontak_nama","kontak_telepon"}` |
 | GET | `/api/kejadian` | Dashboard | Riwayat (`?perangkat=`, `?limit=`) |
-| PATCH | `/api/kejadian/:id/tangani` | Dashboard | Tandai sudah ditangani |
+| PATCH | `/api/kejadian/:id/tangani` | Dashboard | Tandai sudah ditangani (= perintah matikan buzzer, tercatat di riwayat perintah) |
+| GET | `/api/perintah` | ESP32 | Header `X-API-Key`. `?perangkat=[&siap=1]` → `{"matikan":"<kode>","kalibrasi":"sensor\|postur\|"}` |
+| POST | `/api/kalibrasi` | ESP32 | Header `X-API-Key`. `{"perangkat","jenis":"sensor\|postur","status":"mulai\|berhasil\|gagal"}` |
+| POST | `/api/perangkat/:kode/kalibrasi` | Dashboard | `{"jenis":"sensor\|postur"}`, berlaku 30 dtk |
+| GET | `/api/riwayat-perintah` | Dashboard | Riwayat perintah ke alat (`?perangkat=`, `?jenis=matikan_alarm\|kal_sensor\|kal_postur`, `?limit=`) |
 | GET | `/api/stream` | Dashboard | Server-Sent Events real-time |
+
+### Riwayat perintah (tabel `perintah`)
+
+Setiap perintah ke alat dicatat satu baris dan statusnya diperbarui sampai selesai. Tampil di dashboard: Riwayat → "Perintah ke alat".
+
+| Jenis | Asal | Alur status |
+|---|---|---|
+| `matikan_alarm` | dashboard ("Konfirmasi aman") | `dikirim` → `diambil` → `berhasil` (alat lapor `alarm_mati`) |
+| `kal_sensor`, `kal_postur` | dashboard atau tombol alat | `dikirim` → `diambil` → `berjalan` → `berhasil` / `gagal` |
+
+Status akhir lain: `batal` (diganti perintah baru, atau buzzer dimatikan lewat tombol alat), `kedaluwarsa` (tidak diambil alat:
+30 dtk untuk kalibrasi, 24 jam untuk matikan), `tanpa_hasil` (alat menerima tetapi hasilnya tidak sampai: 60 dtk untuk kalibrasi).
+Perintah tanpa kabar ditutup pengawas server tiap 5 dtk. Firmware tidak perlu diubah.
 
 > Semua endpoint dashboard wajib login (satu akun dari `.env`, 5 percobaan per 15 menit per IP).

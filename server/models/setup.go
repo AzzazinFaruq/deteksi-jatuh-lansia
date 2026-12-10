@@ -29,7 +29,7 @@ func ConnectDatabase() {
 		panic("failed to connect database: " + err.Error())
 	}
 
-	if err := database.AutoMigrate(&Perangkat{}, &Kejadian{}); err != nil {
+	if err := database.AutoMigrate(&Perangkat{}, &Kejadian{}, &Perintah{}); err != nil {
 		panic("failed to migrate: " + err.Error())
 	}
 

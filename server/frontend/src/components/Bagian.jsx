@@ -71,18 +71,25 @@ export function Peringatan({ k, d }) {
     ['Buzzer di alat mati', k.alarm_mati_pada],
   ]
   const [bz, bzWarna] = buzzer(k)
+  // Cara buzzer berhenti, dari riwayat perintah matikan kejadian ini
+  const riwayat = d.perintah.filter((p) => p.kejadian_id === k.id && p.jenis === 'matikan_alarm')
+  const perintah = riwayat.find((p) => p.sumber === 'dashboard')
+  const caraMati = perintah?.status === 'batal' || (!perintah && riwayat.length) ? 'Buzzer dimatikan lewat tombol di alat.'
+    : perintah?.status === 'tanpa_hasil' ? 'Alat sudah kembali memantau, buzzer tidak berbunyi (alat tidak mengonfirmasi perintah, mungkin sempat di-reset).'
+    : 'Alat mengonfirmasi perintah dari dashboard.'
   return (
     <article className="peringatan">
       {selesai
         ? <div className={'spanduk ' + (tunggu ? 'biru' : 'hijau')} role="status">
             <Ikon n={tunggu ? 'awas' : 'cek'} s={44} />
             <div><h2>{tunggu ? 'Mematikan buzzer di alat…' : 'Buzzer di alat sudah mati'}</h2>
-              <p>{tunggu ? 'Perintah terkirim. Menunggu alat mengonfirmasi (alat harus tersambung WiFi).' : 'Alat mengonfirmasi perintah dari dashboard.'}</p></div>
+              <p>{tunggu ? (alat && !alat.online ? 'Alat terputus. Perintah dikirim begitu alat tersambung lagi.' : 'Perintah terkirim. Menunggu alat mengonfirmasi (alat harus tersambung WiFi).') : caraMati}</p></div>
             <span>{d.nama(k.perangkat)}</span></div>
         : <div className={'spanduk ' + (darurat ? 'merah' : 'kuning')} role="alert">
         <Ikon n="awas" s={44} />
         <div><h2>{darurat ? 'DARURAT' : 'Peringatan'}: {d.nama(k.perangkat)} terdeteksi jatuh</h2>
-          <p>{darurat ? 'Alarm tidak dibatalkan. Segera cek kondisinya.' : 'Pengguna masih bisa membatalkan lewat tombol di alat.'}</p></div>
+          <p>{darurat ? 'Alarm tidak dibatalkan. Segera cek kondisinya.' : 'Pengguna masih bisa membatalkan lewat tombol di alat.'}</p>
+          {alat && !alat.online && <p><b>Alat terputus</b> sejak {sejak(alat.terakhir_aktif)}. Status di alat tidak bisa dipastikan, cek langsung kondisi pengguna.</p>}</div>
         <span>{waktu(k.waktu)} ({sejak(k.waktu)})</span>
       </div>}
       <div className="dua">

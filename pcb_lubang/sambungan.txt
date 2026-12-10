@@ -1,0 +1,38 @@
+DAFTAR SAMBUNGAN (lubang dilihat dari ATAS: kolom A di kiri, baris 1 di atas/USB)
+
+KOMPONEN:
+  U1   ESP32-C3 Super Mini (header betina): F2=5V, F3=G, F4=3V3, F5=4, F6=3, F7=2, F8=1, F9=0, L2=5, L3=6, L4=7, L5=8, L6=9, L7=10, L8=20, L9=21
+  U2   GY-521 MPU6050 (header betina, modul ke bawah): F11=INT, G11=AD0, H11=XCL, I11=XDA, J11=SDA, K11=SCL, L11=GND, M11=VCC
+  SW1  Saklar geser 3 kaki (A3 ke 5V, A4 baterai): A3, A4, A5
+  C1   Elko 220-470uF (kaki + di D2; rebahkan kalau tinggi): D2=+, D3=-
+  R1   Resistor 100k: B3, B7
+  R2   Resistor 100k: B8, B12
+  C2   Kapasitor 100nF: C7, C8
+  SW2  Tombol 6x6 mm: O13, R13, O15, R15
+  BZ1  Buzzer aktif 12 mm (+ di N21): N21=+, Q21=-
+  J1   Kabel dari OUT+ TP4056: L19=OUT+
+  J2   Kabel dari OUT- TP4056: L22=OUT-
+
+JALUR TIMAH (sisi bawah, sambung lubang berurutan):
+  V5    A3 - A2 - B2 - C2 - D2 - E2 - F2
+  V5    B2 - B3
+  ADC   B7 - B8
+  ADC   B7 - C7 - D7 - D6 - E6 - F6
+  GND   D3 - E3 - F3
+  GND   C8 - C9 - C10
+  GND   B12 - C12 - C11 - C10
+  GND   C10 - D10 - E10 - F10 - G10 - H10 - I10 - J10 - K10 - L10 - M10 - N10
+  GND   G10 - G11
+  GND   L10 - L11
+  GND   N10 - N11 - N12 - N13 - N14 - N15 - O15
+  GND   N15 - N16 - M16 - M17 - M18 - M19 - M20 - M21 - M22 - L22
+  GND   O15 - O16 - P16 - Q16 - Q17 - Q18 - Q19 - Q20 - Q21
+
+KABEL BERISOLASI:
+  GND   E3 -> E10
+  3V3   F4 -> M11
+  SDA   L3 -> J11
+  SCL   L4 -> K11
+  BTN   L6 -> O13
+  BUZ   L7 -> N21
+  VBAT  L19 -> A4

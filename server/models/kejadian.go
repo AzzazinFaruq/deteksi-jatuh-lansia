@@ -32,7 +32,7 @@ type Kejadian struct {
 	DiperbaruiPada time.Time  `json:"diperbarui_pada" gorm:"not null"`
 	DaruratPada    *time.Time `json:"darurat_pada"`
 	DitanganiPada  *time.Time `json:"ditangani_pada"`  // keluarga menekan "aman" = perintah matikan dikirim
-	AlarmMatiPada  *time.Time `json:"alarm_mati_pada"` // alat konfirmasi buzzer berhenti (tombol alat / perintah dashboard)
+	AlarmMatiPada  *time.Time `json:"alarm_mati_pada"` // buzzer dipastikan berhenti: konfirmasi alat (tombol alat / perintah dashboard), atau alat sudah memantau lagi
 }
 
 func (Kejadian) TableName() string { return "kejadian" }

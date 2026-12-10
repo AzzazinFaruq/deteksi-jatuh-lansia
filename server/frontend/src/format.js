@@ -35,3 +35,25 @@ export function buzzer(k) {
   if (k.status === 'dibatalkan') return ['Mati', 'hijau']      // data lama sebelum ada konfirmasi
   return ['Tanpa konfirmasi alat', 'abu']
 }
+
+// Riwayat perintah ke alat
+export const PERINTAH = { matikan_alarm: 'Matikan buzzer', kal_sensor: 'Kalibrasi sensor', kal_postur: 'Kalibrasi postur' }
+export const STATUS_PERINTAH = {
+  dikirim: ['Menunggu alat', 'kuning'],
+  diambil: ['Diterima alat', 'biru'],
+  berjalan: ['Sedang berjalan', 'biru'],
+  berhasil: ['Berhasil', 'hijau'],
+  gagal: ['Gagal', 'merah'],
+  batal: ['Batal', 'abu'],
+  kedaluwarsa: ['Tidak diambil alat', 'abu'],
+  tanpa_hasil: ['Tanpa konfirmasi alat', 'kuning'],
+}
+export const asalPerintah = (p) => p.sumber === 'alat' ? 'Tombol alat' : 'Dashboard' + (p.oleh ? ' (' + p.oleh + ')' : '')
+
+// Selang waktu a -> b: "4 dtk", "2 mnt 5 dtk", "3 jam 10 mnt"
+export function lama(a, b) {
+  const s = Math.max(0, Math.round((Date.parse(b) - Date.parse(a)) / 1000))
+  if (s < 60) return s + ' dtk'
+  if (s < 3600) return Math.floor(s / 60) + ' mnt ' + (s % 60) + ' dtk'
+  return Math.floor(s / 3600) + ' jam ' + Math.floor((s % 3600) / 60) + ' mnt'
+}

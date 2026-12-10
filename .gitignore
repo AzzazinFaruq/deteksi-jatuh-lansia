@@ -10,3 +10,9 @@ server/deteksi-jatuh
 
 # hasil compile Arduino (memuat password WiFi)
 deteksi_jatuh_v3*/build/
+uji_i2c/
+
+# PCB: hasil turunan
+pcb/produksi/
+pcb/*.kicad_prl
+pcb/*-backups/

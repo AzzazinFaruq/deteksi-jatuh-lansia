@@ -11,7 +11,8 @@ import (
 )
 
 // GET /api/stream
-// Event: "kejadian" (data Kejadian), "perangkat" (data Perangkat), "telemetri" (data Telemetri), "ping" (jaga koneksi)
+// Event: "kejadian" (data Kejadian), "perangkat" (data Perangkat), "telemetri" (data Telemetri),
+// "perintah" (data Perintah, tiap statusnya berubah), "kalibrasi" (EventKalibrasi), "ping" (jaga koneksi)
 func Stream(c *gin.Context) {
 	ch := utils.SSE.Subscribe()
 	defer utils.SSE.Unsubscribe(ch)

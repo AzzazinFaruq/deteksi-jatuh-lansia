@@ -76,6 +76,9 @@ func LaporKejadian(c *gin.Context) {
 			c.JSON(http.StatusInternalServerError, gin.H{"ok": false, "error": "Server error"})
 			return
 		}
+		if req.Status == models.StatusDibatalkan {
+			catatMatikanAlat(data, now)
+		}
 
 	case err != nil:
 		c.JSON(http.StatusInternalServerError, gin.H{"ok": false, "error": "Server error"})
@@ -90,6 +93,12 @@ func LaporKejadian(c *gin.Context) {
 			if err := models.DB.Model(&data).Updates(ubah).Error; err != nil {
 				c.JSON(http.StatusInternalServerError, gin.H{"ok": false, "error": "Server error"})
 				return
+			}
+			if _, mati := ubah["alarm_mati_pada"]; mati { // buzzer berhenti: tutup perintah matikan
+				tutupMatikan(data.Id, req.Status, now)
+				if req.Status == models.StatusDibatalkan {
+					catatMatikanAlat(data, now)
+				}
 			}
 		}
 	}
@@ -163,13 +172,28 @@ func TanganiKejadian(c *gin.Context) {
 		data.Status = models.StatusDitangani
 		data.DiperbaruiPada = now
 		data.DitanganiPada = &now
-		if err := models.DB.Model(&data).Updates(map[string]any{
-			"status": data.Status, "diperbarui_pada": now, "ditangani_pada": now,
-		}).Error; err != nil {
+		// Buzzer belum dikonfirmasi mati: menandai aman = mengirim perintah matikan (lihat AmbilPerintah)
+		var riwayat *models.Perintah
+		err := models.DB.Transaction(func(tx *gorm.DB) error {
+			// status lama di WHERE: dua klik bersamaan hanya menghasilkan satu perintah
+			res := tx.Model(&models.Kejadian{}).Where("id = ? AND status <> ?", data.Id, models.StatusDitangani).
+				Updates(map[string]any{"status": data.Status, "diperbarui_pada": now, "ditangani_pada": now})
+			if res.Error != nil || res.RowsAffected == 0 || data.AlarmMatiPada != nil {
+				return res.Error
+			}
+			p := perintahBaru(data.Perangkat, models.PerintahMatikan, now)
+			p.KejadianId = &data.Id
+			riwayat = &p
+			return tx.Create(riwayat).Error
+		})
+		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"ok": false, "message": "Gagal menyimpan"})
 			return
 		}
 		utils.SSE.Publish("kejadian", data)
+		if riwayat != nil {
+			utils.SSE.Publish("perintah", *riwayat)
+		}
 	}
 
 	c.JSON(http.StatusOK, gin.H{"ok": true, "data": data})
@@ -178,10 +202,14 @@ func TanganiKejadian(c *gin.Context) {
 // Perintah matikan berlaku sampai alat mengonfirmasi, paling lama selama ini
 const batasPerintah = 24 * time.Hour
 
-// GET /api/perintah?perangkat=ALAT-01  (ESP32, ditanya tiap detik selama alarm bunyi)
-// Balasan {"matikan":"<kode>"}: kejadian yang sudah ditandai aman di dashboard tetapi
+// GET /api/perintah?perangkat=ALAT-01[&siap=1]  (ESP32: tiap 1 dtk selama alarm, tiap 3 dtk saat memantau)
+// Balasan {"matikan":"<kode>","kalibrasi":"sensor|postur|"}.
+// kalibrasi hanya diberikan (sekali) kalau alat siap=1, yaitu sedang memantau, bukan alarm.
+// matikan: kejadian yang sudah ditandai aman di dashboard tetapi
 // buzzernya belum dikonfirmasi mati. Alat hanya menurut kalau kodenya sama dengan
 // alarm yang sedang bunyi. Dibaca dari database, jadi tetap berlaku walau server restart.
+// Setiap perintah yang diberikan ke alat dicatat "diambil" di riwayat perintah.
+// Kalau alat ternyata sudah memantau lagi (siap=1), kejadian itu dicatat buzzernya mati.
 func AmbilPerintah(c *gin.Context) {
 	p := c.Query("perangkat")
 	if !namaPerangkat.MatchString(p) {
@@ -189,13 +217,36 @@ func AmbilPerintah(c *gin.Context) {
 		return
 	}
 	var k models.Kejadian
-	err := models.DB.Select("kode").
+	now := time.Now()
+	siap := c.Query("siap") == "1"
+	err := models.DB.Select("id", "kode").
 		Where("perangkat = ? AND status = ? AND alarm_mati_pada IS NULL AND ditangani_pada > ?",
-			p, models.StatusDitangani, time.Now().Add(-batasPerintah)).
+			p, models.StatusDitangani, now.Add(-batasPerintah)).
 		Order("ditangani_pada DESC").First(&k).Error
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		c.JSON(http.StatusInternalServerError, gin.H{"ok": false, "error": "Server error"})
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"ok": true, "matikan": k.Kode})
+	if k.Kode != "" {
+		matikanDiambil(k.Id, siap, now)
+		if siap {
+			// Alat sedang memantau (habis di-reset, atau konfirmasinya tidak sampai): buzzernya
+			// pasti tidak berbunyi. Catat mati supaya dashboard berhenti menunggu konfirmasi.
+			res := models.DB.Model(&models.Kejadian{}).Where("id = ? AND alarm_mati_pada IS NULL", k.Id).
+				Updates(map[string]any{"alarm_mati_pada": now, "diperbarui_pada": now})
+			var penuh models.Kejadian
+			if res.Error == nil && res.RowsAffected == 1 && models.DB.First(&penuh, k.Id).Error == nil {
+				utils.SSE.Publish("kejadian", penuh)
+			}
+			k.Kode = "" // tidak ada lagi yang perlu dimatikan
+		}
+	}
+	kal := ""
+	if siap {
+		var id int64
+		if kal, id = ambilKalibrasi(p, now); id != 0 {
+			majukan(models.DB.Where("id = ?", id), []string{models.PerintahDikirim}, models.PerintahDiambil, "", now)
+		}
+	}
+	c.JSON(http.StatusOK, gin.H{"ok": true, "matikan": k.Kode, "kalibrasi": kal})
 }
